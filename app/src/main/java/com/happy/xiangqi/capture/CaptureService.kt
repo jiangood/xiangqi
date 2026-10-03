@@ -181,7 +181,9 @@ class CaptureService : Service() {
         val problems = validate(reading)
         if (problems.isNotEmpty()) {
             Log.w(TAG, "recognition problems: $problems")
-            overlay?.showMessage("识别可能有误")
+            // Say which check failed rather than a bare "可能有误": the message is the only
+            // clue the user has about whether to recalibrate, re-shoot or check the board.
+            overlay?.showMessage("识别有误：" + problems.first())
             return
         }
 

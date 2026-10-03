@@ -26,6 +26,7 @@ import com.happy.xiangqi.vision.AndroidTemplateSource
 import com.happy.xiangqi.vision.BoardGeometry
 import com.happy.xiangqi.vision.BoardReading
 import com.happy.xiangqi.vision.BoardRecogniser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -228,27 +229,35 @@ class CalibrationActivity : AppCompatActivity() {
         val geometry = tunedGeometry(bmp)
         lifecycleScope.launch {
             val t0 = System.currentTimeMillis()
-            val result = com.happy.xiangqi.vision.BoardValidator.oriented(
-                withContext(Dispatchers.Default) {
-                    val mat = BmpMat.toMat(bmp)
-                    try {
-                        rec.recognise(
-                            mat, Advisor.settings.playAsRed, geometry,
-                            flipped = !Advisor.settings.redAtBottom
-                        )
-                    } finally {
-                        mat.release()
+            try {
+                val result = com.happy.xiangqi.vision.BoardValidator.oriented(
+                    withContext(Dispatchers.Default) {
+                        val mat = BmpMat.toMat(bmp)
+                        try {
+                            rec.recognise(
+                                mat, Advisor.settings.playAsRed, geometry,
+                                flipped = !Advisor.settings.redAtBottom
+                            )
+                        } finally {
+                            mat.release()
+                        }
                     }
-                }
-            )
-            val ms = System.currentTimeMillis() - t0
-            reading = result
-            val annotated = annotate(bmp, result)
-            preview?.recycle()
-            preview = annotated
-            image.setImageBitmap(annotated)
-            report(result, ms)
-            running = false
+                )
+                val ms = System.currentTimeMillis() - t0
+                reading = result
+                val annotated = annotate(bmp, result)
+                preview?.recycle()
+                preview = annotated
+                image.setImageBitmap(annotated)
+                report(result, ms)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                status.setTextColor(0xFFE57373.toInt())
+                status.text = "识别失败：${t.message ?: t::class.java.simpleName}"
+            } finally {
+                running = false
+            }
         }
     }
 

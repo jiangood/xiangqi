@@ -27,6 +27,7 @@ import com.happy.xiangqi.vision.BoardReading
 import com.happy.xiangqi.vision.BoardRenderer
 import com.happy.xiangqi.vision.BoardRecogniser
 import com.happy.xiangqi.vision.BoardValidator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -193,44 +194,54 @@ class ShotActivity : AppCompatActivity() {
         job?.cancel()
         job = lifecycleScope.launch {
             val t0 = System.currentTimeMillis()
-            val rec = recogniser ?: BoardRecogniser(AndroidTemplateSource(this@ShotActivity))
-                .also { recogniser = it }
-            val geometry = Advisor.settings.geometry()
+            try {
+                val rec = recogniser ?: BoardRecogniser(AndroidTemplateSource(this@ShotActivity))
+                    .also { recogniser = it }
+                val geometry = Advisor.settings.geometry()
 
-            status.text = "识别中…"
-            progress.visibility = View.VISIBLE
-            val read = BoardValidator.oriented(
-                withContext(Dispatchers.Default) {
-                    val mat = BmpMat.toMat(bmp)
-                    try {
-                        rec.recognise(
-                            mat, Advisor.settings.playAsRed, geometry,
-                            flipped = !Advisor.settings.redAtBottom
-                        )
-                    } finally {
-                        mat.release()
+                status.text = "识别中…"
+                progress.visibility = View.VISIBLE
+                val read = BoardValidator.oriented(
+                    withContext(Dispatchers.Default) {
+                        val mat = BmpMat.toMat(bmp)
+                        try {
+                            rec.recognise(
+                                mat, Advisor.settings.playAsRed, geometry,
+                                flipped = !Advisor.settings.redAtBottom
+                            )
+                        } finally {
+                            mat.release()
+                        }
                     }
+                )
+                val problems = BoardValidator.validate(read)
+                if (problems.isNotEmpty()) {
+                    show(read, null, problems.joinToString("；"), System.currentTimeMillis() - t0)
+                    return@launch
                 }
-            )
-            val problems = BoardValidator.validate(read)
-            if (problems.isNotEmpty()) {
-                show(read, null, problems.joinToString("；"), System.currentTimeMillis() - t0)
+
+                val analysis = withContext(Dispatchers.IO) {
+                    val eng = engine ?: PikafishEngine(this@ShotActivity).also { engine = it }
+                    eng.start()
+                    eng.analyse(read.toFen(), Advisor.settings.thinkTimeMs.toLong())
+                }
+                this@ShotActivity.analysis = analysis
+                Advisor.publishReading(read)
+                Advisor.publishAnalysis(analysis)
+                show(read, analysis, null, System.currentTimeMillis() - t0)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // Recognition and the engine both run off the UI thread, and a failure there
+                // used to take the whole process down with it, which reads as the app simply
+                // quitting on a screenshot. Report it on the page instead.
+                status.text = "分析失败"
+                progress.visibility = View.GONE
+                advice.text = "分析失败：${t.message ?: t::class.java.simpleName}"
+            } finally {
                 busy = false
                 flipButton.isEnabled = true
-                return@launch
             }
-
-            val analysis = withContext(Dispatchers.IO) {
-                val eng = engine ?: PikafishEngine(this@ShotActivity).also { engine = it }
-                eng.start()
-                eng.analyse(read.toFen(), Advisor.settings.thinkTimeMs.toLong())
-            }
-            this@ShotActivity.analysis = analysis
-            Advisor.publishReading(read)
-            Advisor.publishAnalysis(analysis)
-            show(read, analysis, null, System.currentTimeMillis() - t0)
-            busy = false
-            flipButton.isEnabled = true
         }
     }
 
