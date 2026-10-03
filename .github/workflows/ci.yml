@@ -1,0 +1,53 @@
+name: CI
+
+# Validates every push to main the same way a release does, minus the publishing. Exists so a
+# broken build or a bad assumption about the runner image shows up here rather than halfway
+# through cutting a release tag.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # references/ has Chinese filenames; a C/POSIX locale leaves sun.jnu.encoding as ASCII
+      # and the JVM then cannot find 开局.jpg.
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # ubuntu-latest ships the Android SDK preinstalled with licences accepted.
+      # android-actions/setup-android is deliberately not used: it runs `sdkmanager tools`,
+      # and that package no longer exists in the SDK repository.
+      - name: Locate Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "platforms: $(ls "$ANDROID_HOME/platforms" | tr '\n' ' ')"
+          echo "build-tools: $(ls "$ANDROID_HOME/build-tools" | tr '\n' ' ')"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest :verify:test --stacktrace
+
+      # Also builds the signed release, since the signing config and ABI splits are exactly
+      # what a release needs and are not exercised by assembleDebug.
+      - name: Assemble release APKs
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Report APKs
+        run: ls -l app/build/outputs/apk/release/

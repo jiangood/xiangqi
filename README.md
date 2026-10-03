@@ -8,10 +8,16 @@
 
 ## 安装
 
-打包命令：
+仓库自带 Gradle wrapper，直接用它打包（首次会下载 Gradle 发行包）：
 
 ```powershell
-C:\tools\gradle-8.11.1\bin\gradle.bat -p D:\ws\xiangqi :app:assembleRelease
+.\gradlew.bat :app:assembleRelease
+```
+
+也可以指定安装到已连接的设备：
+
+```powershell
+.\gradlew.bat :app:installRelease
 ```
 
 按 ABI 分包，输出在 `app\build\outputs\apk\release\`：
@@ -27,6 +33,22 @@ C:\tools\gradle-8.11.1\bin\gradle.bat -p D:\ws\xiangqi :app:assembleRelease
 调试包在 `app\build\outputs\apk\debug\app-debug.apk`（~140MB，含两种 ABI，便于模拟器调试）。
 
 传到手机点击安装（需要允许「安装未知来源应用」）。
+
+## 发布
+
+打一个 `v*` 标签推上去，GitHub Actions 会跑测试、打 release 包、并把三个 APK 挂到对应的 Release 上：
+
+```powershell
+git tag -a v1.0.1 -m "v1.0.1"
+git push origin v1.0.1
+```
+
+流程定义在 `.github/workflows/release.yml`，用 `workflow_dispatch` 可以对着一个已存在的标签重跑（runner 中途挂掉时用得上）。测试是发布的前置条件——一个把棋盘读错的包，不如不发。
+
+版本号在 `app/build.gradle.kts` 的 `versionCode` / `versionName`，发新版记得先改再打标签。
+
+> 签名密钥 `release.jks` 和口令就在本仓库里，所以任何人都能签出冒充这个 App 的安装包。装之前请确认来源。
+
 
 ## 三种用法
 
@@ -107,9 +129,9 @@ C:\tools\gradle-8.11.1\bin\gradle.bat -p D:\ws\xiangqi :app:assembleRelease
 ## 开发者
 
 ```powershell
-C:\tools\gradle-8.11.1\bin\gradle.bat -p D:\ws\xiangqi :app:testDebugUnitTest   # 57 个 JVM 单元测试
-C:\tools\gradle-8.11.1\bin\gradle.bat -p D:\ws\xiangqi :verify:test             # 真实识别验证 + 生成叠加图
-C:\tools\gradle-8.11.1\bin\gradle.bat -p D:\ws\xiangqi :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest   # 57 个 JVM 单元测试
+.\gradlew.bat :verify:test             # 真实识别验证 + 生成叠加图
+.\gradlew.bat :app:assembleDebug
 ```
 
 `:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、照面将军判定、识别结果校验（缺将/超子/朝向反了）。
@@ -119,8 +141,7 @@ C:\tools\gradle-8.11.1\bin\gradle.bat -p D:\ws\xiangqi :app:assembleDebug
 排查单张截图（`-Pshot` 可以给 `references/` 下的文件名、仓库根相对路径，或任意一个文件名）：
 
 ```powershell
-C:\tools\gradle-8.11.1\bin\gradle.bat -p D:\ws\xiangqi :verify:test `
-  --tests "verify.SingleShotTest" -Pshot="残局.jpg"
+.\gradlew.bat :verify:test --tests "verify.SingleShotTest" -Pshot="残局.jpg"
 ```
 
 不带 `-Pshot` 时会把 `references/` 下的参考图按两种朝向各 dump 一遍，用来定位某张图为什么读不出来。
