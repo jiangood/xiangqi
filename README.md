@@ -3,7 +3,7 @@
 截图识别棋盘 → 调用 Pikafish 算出最佳着法 → 悬浮层标出起点、终点和箭头。
 
 - **视觉**：OpenCV 模板匹配，32 张清晰棋子模板，中央圆盘遮罩 NCC
-- **引擎**：Pikafish（NNUE，2026-09-25 版），通过 UCI 协议调用
+- **引擎**：Pikafish（NNUE，2026-09-06 版），通过 UCI 协议调用
 - **记谱**：自己实现中文记谱（炮二平五 / 馬8进7 / 前俥进一）
 
 ## 安装
@@ -133,7 +133,13 @@ git push origin v1.0.1
 - 引擎的 NNUE 网络和引擎二进制是**绑定**的：引擎里写死了期望的网络签名，换一张同类网络也会被拒（报 `Network evaluation parameters compatible with the engine must be available`）。两者必须来自同一个发布包
 - 随包的 `libpikafish.so` 的 ELF LOAD 段是 4KB 对齐，不是 16KB；Android 15 的 16KB 内存页机型可能加载不了。要兼容这类机型，需要用 `-Wl,-z,max-page-size=16384` 重新编译引擎
 
-**1.0.7**：修复「引擎没有给出走法」。随包的 `pikafish.nnue` 之前是损坏的 zstd 流（解压到 56 MB 就报 `Data corruption detected`），引擎加载失败后在 `go` 时直接退出。换成与引擎配套的 2026-09-25 版网络，并同步替换 `jniLibs/arm64-v8a/libpikafish.so`；已在 Linux 版上验证能正常加载网络并给出走法。
+**1.0.7**：修复「引擎没有给出走法」。随包的 `pikafish.nnue` 之前是损坏的 zstd 流（解压到 56 MB 就报 `Data corruption detected`），引擎加载失败后在 `go` 时直接退出。换成一张能正常加载的网络，并同步替换 `jniLibs/arm64-v8a/libpikafish.so`；已在 Linux 版上验证能正常加载网络并给出走法。
+
+**1.0.8**：补齐两处。
+
+其一，1.0.7 的修复对**覆盖安装**的用户无效。旧网络和新网络**字节数完全相同**（都是 50,706,378），而 `ensureNet()` 只比长度就决定复用缓存，于是 1.0.6 解压到 `filesDir` 的那份损坏网络被原样留下，引擎照旧加载失败、照旧报「引擎没有给出走法」。现在缓存改用网络的 **SHA-256** 判定：复制完先校验摘要，通过后才写 `pikafish.nnue.sha256` 戳；启动时摘要不符（含只有长度对得上的旧文件）就重新解压。全新安装本来就没问题，这一改动是让升级也生效。
+
+其二，引擎二进制和网络此前混用了两个发布包（引擎是 2026-09-25、网络是 2026-09-06 那版）。现在 `libpikafish.so` 换成与网络同属 **2026-09-06 发布包**的 `Pikafish-Android-arm64-universal`，两者正式配对；本地已用同包的 Linux 版 + 残局图验证：加载网络正常，给出 `bestmove h8f8`（mate 3）。
 
 ## 开发者
 

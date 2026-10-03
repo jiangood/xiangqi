@@ -9,6 +9,7 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.security.MessageDigest
 
 /** One engine recommendation. */
 data class MoveAdvice(
@@ -101,24 +102,54 @@ class PikafishEngine(private val context: Context) {
             Log.i(TAG, "Pikafish ready: $engineId")
         }
 
-    /** Copy the NNUE network out of assets once; it is ~50 MB so it is not kept in memory. */
+    /**
+     * Copy the NNUE network out of assets once; it is ~50 MB so it is not kept in memory.
+     *
+     * The cached copy is identified by [NET_SHA256], not by its length. The 1.0.6 network was a
+     * corrupt zstd stream that happened to be *exactly* the same size as the current one, so a
+     * length-only test kept serving the corrupt file after an in-place upgrade and the engine
+     * still answered 引擎没有给出走法. The stamp is written only once the freshly copied bytes
+     * have been verified, so a stale or truncated cache is always replaced.
+     */
     private fun ensureNet(): File {
         val target = File(context.filesDir, NET_NAME)
-        if (target.exists() && target.length() == EXPECTED_NET_BYTES) return target
+        val stamp = File(context.filesDir, "$NET_NAME.sha256")
+        if (target.length() == EXPECTED_NET_BYTES &&
+            runCatching { stamp.readText().trim() }.getOrNull() == NET_SHA256
+        ) {
+            return target
+        }
+
         val tmp = File(context.cacheDir, "$NET_NAME.part")
         context.assets.open(ASSET_NET).use { input ->
             tmp.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
         }
-        if (tmp.length() != EXPECTED_NET_BYTES) {
+        val digest = sha256(tmp)
+        if (digest != NET_SHA256) {
             tmp.delete()
-            error("神经网络文件不完整 (${tmp.length()} 字节)")
+            stamp.delete()
+            error("神经网络文件校验失败（sha256=$digest）")
         }
         target.parentFile?.mkdirs()
         if (!tmp.renameTo(target)) {
             tmp.copyTo(target, overwrite = true)
             tmp.delete()
         }
+        stamp.writeText(NET_SHA256)
         return target
+    }
+
+    private fun sha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     }
 
     private fun setEvalFileEnv(dir: File) {
@@ -307,6 +338,13 @@ class PikafishEngine(private val context: Context) {
         const val NET_NAME = "pikafish.nnue"
         const val ASSET_NET = "engine/$NET_NAME"
         const val EXPECTED_NET_BYTES = 50_706_378L
+
+        /**
+         * SHA-256 of `assets/engine/pikafish.nnue`, the identity the on-device cache is keyed
+         * on. Update it whenever the asset is replaced; a wrong value simply forces one
+         * re-extraction, it never feeds a bad network to the engine.
+         */
+        const val NET_SHA256 = "7d13d73569a9b571ba0eb20cf1596247bc2a42738967e61afef6482b231e900e"
         const val MULTI_PV = 4
 
         private val RE_UCI = Regex("^[a-i][0-9][a-i][0-9]$")
