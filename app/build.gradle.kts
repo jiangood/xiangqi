@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+/**
+ * Version, in one place because the APK file name is built from it: a downloaded file should
+ * say which build it is without anyone having to sha256 it.
+ */
+val appVersionCode = 5
+val appVersionName = "1.0.4"
+
 android {
     namespace = "com.happy.xiangqi"
     compileSdk = 35
@@ -11,14 +18,15 @@ android {
         applicationId = "com.happy.xiangqi"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Pikafish is only shipped for arm64-v8a (phones) and x86_64 (emulators).
-        // Keeping the others would add ~56 MB of OpenCV libraries for no benefit.
+        // arm64-v8a only. Every phone this runs on is arm64, and shipping the x86_64 and
+        // universal APKs as well cost 58 MB of download for architectures nobody installed.
+        // Pikafish and OpenCV both keep their other ABIs out of the APK.
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += "arm64-v8a"
         }
     }
 
@@ -46,15 +54,11 @@ android {
         }
     }
 
-    // OpenCV ships roughly 20 MB of native library per ABI, so a single universal APK is
-    // dominated by libraries the phone will never load. Splitting keeps each download to
-    // what the device actually needs.
+    // One APK per variant now that only one ABI is packaged, so the ABI split machinery has
+    // nothing to split. The name comes from the block below.
     splits {
         abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "x86_64")
-            isUniversalApk = true
+            isEnable = false
         }
     }
 
@@ -79,6 +83,25 @@ android {
     lint {
         checkReleaseBuilds = false
         abortOnError = false
+    }
+}
+
+/**
+ * Name the APK after the version, so `xiangqi-1.0.4-release.apk` says what it is.
+ *
+ * AGP's own name is derived from the variant and the ABI, which is noise now that there is a
+ * single ABI; the version is the part a person actually needs when deciding whether the file
+ * they downloaded is the one they meant to install.
+ *
+ * The cast is needed because `outputFileName` is only on the implementation
+ * (`VariantOutputImpl`), not on the public `VariantOutput` interface in AGP 8.7.
+ */
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.forEach { output ->
+            (output as com.android.build.api.variant.impl.VariantOutputImpl)
+                .outputFileName.set("xiangqi-$appVersionName-${variant.buildType}.apk")
+        }
     }
 }
 

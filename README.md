@@ -20,23 +20,23 @@
 .\gradlew.bat :app:installRelease
 ```
 
-按 ABI 分包，输出在 `app\build\outputs\apk\release\`：
+只出 arm64-v8a 一个包（`ndk.abiFilters`），文件名带版本号，输出在 `app\build\outputs\apk\release\`：
 
-| APK | 大小 | 用途 |
-|---|---|---|
-| `app-arm64-v8a-release.apk` | ~80 MB | **真机装这个**（绝大多数手机） |
-| `app-x86_64-release.apk` | ~115 MB | x86_64 模拟器 |
-| `app-universal-release.apk` | ~139 MB | 不确定架构时用 |
+| APK | 大小 |
+|---|---|
+| `xiangqi-<版本>-release.apk` | ~80 MB |
 
-签名用仓库里的 `release.jks`（口令 `xiangqi2026`，别名 `xiangqi`）。v2 + v3 签名，minSdk 24（Android 7.0）起都能装。
+以前还出 x86_64 和 universal 两个包，但那是 58 MB 的下载量给没人用的架构，已去掉。APK 里只有 `arm64-v8a` 的 native 库（OpenCV、Pikafish）加 50 MB 的 NNUE 网络。
 
-调试包在 `app\build\outputs\apk\debug\app-debug.apk`（~140MB，含两种 ABI，便于模拟器调试）。
+签名用仓库里的 `release.jks`（口令 `xiangqi2026`，别名 `xiangqi`）。v1 + v2 + v3 签名，minSdk 24（Android 7.0）起都能装。
+
+调试包在 `app\build\outputs\apk\debug\xiangqi-<版本>-debug.apk`。
 
 传到手机点击安装（需要允许「安装未知来源应用」）。
 
 ## 发布
 
-打一个 `v*` 标签推上去，GitHub Actions 会跑测试、打 release 包、并把三个 APK 挂到对应的 Release 上：
+打一个 `v*` 标签推上去，GitHub Actions 会跑测试、打 release 包、并把 APK 挂到对应的 Release 上：
 
 ```powershell
 git tag -a v1.0.1 -m "v1.0.1"
@@ -126,10 +126,9 @@ git push origin v1.0.1
 
 ## 已知限制
 
-- 只支持**红方在下**或**红方在上**两种标准朝向（见上方开关）
-- 需要真机；x86_64 模拟器需自行开启 Windows 虚拟机平台
+- 只支持**arm64-v8a** 真机；APK 里没有 x86_64 库，所以用不了 x86_64 模拟器
 - 引擎 Pikafish 本体为 GPLv3；分发 APK 需遵守 GPL
-- APK 约 140MB，其中 50MB 是官方 NNUE 神经网络
+- APK 约 80MB，其中 50MB 是官方 NNUE 神经网络
 
 ## 开发者
 
