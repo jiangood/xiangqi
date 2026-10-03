@@ -11,8 +11,8 @@ android {
         applicationId = "com.happy.xiangqi"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Pikafish is only shipped for arm64-v8a (phones) and x86_64 (emulators).
