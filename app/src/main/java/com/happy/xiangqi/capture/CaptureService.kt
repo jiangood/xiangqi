@@ -168,7 +168,7 @@ class CaptureService : Service() {
                 val mat = com.happy.xiangqi.capture.BmpMat.toMat(bmp)
                 try {
                     recogniser.recognise(
-                        mat, Advisor.settings.playAsRed, Advisor.settings.geometry(),
+                        mat, true, Advisor.settings.geometry(),
                         flipped = !Advisor.settings.redAtBottom
                     )
                 } finally {

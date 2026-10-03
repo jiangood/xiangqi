@@ -31,7 +31,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="选一张截图分析（也可从游戏分享截图过来）" />
+            android:text="选择图片" />
 
         <Button
             android:id="@+id/buttonStart"
@@ -55,17 +55,10 @@
             android:text="授予悬浮窗权限" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/switchRed"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="我执红先行"
-            android:textColor="#FFFFFF" />
-
-        <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchRedBottom"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
             android:text="棋盘红方在下（关闭=红方在上）"
             android:textColor="#FFFFFF" />
 
@@ -97,13 +90,6 @@
             android:lineSpacingExtra="4dp"
             android:textColor="#BDBDBD"
             android:textSize="13sp" />
-
-        <Button
-            android:id="@+id/buttonCalibrate"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="校准 / 识别调试 / 引擎试算" />
 
         <TextView
             android:layout_width="match_parent"

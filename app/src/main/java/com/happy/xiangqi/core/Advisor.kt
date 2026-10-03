@@ -16,11 +16,6 @@ class Settings(ctx: Context) {
         get() = sp.getInt("think_ms", 1200)
         set(v) = sp.edit().putInt("think_ms", v.coerceIn(300, 10000)).apply()
 
-    /** Which side the app is advising. */
-    var playAsRed: Boolean
-        get() = sp.getBoolean("play_red", true)
-        set(v) = sp.edit().putBoolean("play_red", v).apply()
-
     /**
      * Whether red's back rank is at the bottom of the capture. Games played with the board
      * the other way round (for example when the app rotates the position) have to be read

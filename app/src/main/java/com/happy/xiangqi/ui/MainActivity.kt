@@ -54,11 +54,6 @@ class MainActivity : AppCompatActivity() {
                 )
             } else toast("悬浮窗权限已开启")
         }
-        b.buttonCalibrate.setOnClickListener {
-            startActivity(Intent(this, CalibrationActivity::class.java))
-        }
-        b.switchRed.setChecked(Advisor.settings.playAsRed)
-        b.switchRed.setOnCheckedChangeListener { _, v -> Advisor.settings.playAsRed = v }
         b.switchRedBottom.setChecked(Advisor.settings.redAtBottom)
         b.switchRedBottom.setOnCheckedChangeListener { _, v ->
             Advisor.settings.redAtBottom = v
@@ -90,7 +85,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun statusText(): String {
         val s = StringBuilder()
-        s.append("识别色系：").append(if (Advisor.settings.playAsRed) "红方先走" else "黑方先走").append('\n')
         s.append("棋盘朝向：自动判断（读不出来时按")
             .append(if (Advisor.settings.redAtBottom) "红方在下" else "红方在上").append("）\n")
         s.append("模板来源：内置（开局.jpg 提取，32 张）\n")

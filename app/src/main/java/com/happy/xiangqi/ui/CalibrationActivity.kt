@@ -235,7 +235,7 @@ class CalibrationActivity : AppCompatActivity() {
                         val mat = BmpMat.toMat(bmp)
                         try {
                             rec.recognise(
-                                mat, Advisor.settings.playAsRed, geometry,
+                                mat, true, geometry,
                                 flipped = !Advisor.settings.redAtBottom
                             )
                         } finally {
