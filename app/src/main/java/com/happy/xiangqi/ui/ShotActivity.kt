@@ -31,7 +31,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.opencv.android.OpenCVLoader
 
 /**
  * Analyses a screenshot that is handed to the app, either shared from the game through the
@@ -59,8 +58,6 @@ class ShotActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Advisor.init(this)
-        OpenCVLoader.initLocal()
         buildUi()
 
         val uri = incomingUri(intent)

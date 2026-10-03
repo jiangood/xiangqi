@@ -66,7 +66,6 @@ class CaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Advisor.init(this)
         startForegroundNotification()
         overlay = OverlayController(this) { onCaptureRequested() }
     }

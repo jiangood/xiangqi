@@ -40,7 +40,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
-        Advisor.init(this)
 
         b.buttonPickShot.setOnClickListener { pickShotLauncher.launch("image/*") }
         b.buttonStart.setOnClickListener { requestProjection() }

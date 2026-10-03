@@ -29,7 +29,6 @@ import com.happy.xiangqi.vision.BoardRecogniser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.opencv.android.OpenCVLoader
 
 /**
  * Calibration and diagnostics.
@@ -65,8 +64,6 @@ class CalibrationActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Advisor.init(this)
-        OpenCVLoader.initLocal()
         buildUi()
     }
 
