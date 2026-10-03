@@ -3,7 +3,7 @@
 截图识别棋盘 → 调用 Pikafish 算出最佳着法 → 悬浮层标出起点、终点和箭头。
 
 - **视觉**：OpenCV 模板匹配，32 张清晰棋子模板，中央圆盘遮罩 NCC
-- **引擎**：Pikafish 20260324（NNUE），通过 UCI 协议调用
+- **引擎**：Pikafish（NNUE，2026-09-25 版），通过 UCI 协议调用
 - **记谱**：自己实现中文记谱（炮二平五 / 馬8进7 / 前俥进一）
 
 ## 安装
@@ -130,6 +130,10 @@ git push origin v1.0.1
 - 引擎 Pikafish 本体为 GPLv3；分发 APK 需遵守 GPL
 - APK 约 80MB，其中 50MB 是官方 NNUE 神经网络
 - 引擎是以**子进程**方式执行 `nativeLibraryDir/libpikafish.so` 的，所以打包必须用 `useLegacyPackaging = true`（`app/build.gradle.kts` 的 `packaging.jniLibs`）。用 AGP 默认打包时库留在 APK 里、`extractNativeLibs=false`，`nativeLibraryDir` 是空的，分析时会报「引擎文件缺失」。改完这个设置后，APK 里的 `.so` 会在安装时解压到该目录，引擎才能被拉起来
+- 引擎的 NNUE 网络和引擎二进制是**绑定**的：引擎里写死了期望的网络签名，换一张同类网络也会被拒（报 `Network evaluation parameters compatible with the engine must be available`）。两者必须来自同一个发布包
+- 随包的 `libpikafish.so` 的 ELF LOAD 段是 4KB 对齐，不是 16KB；Android 15 的 16KB 内存页机型可能加载不了。要兼容这类机型，需要用 `-Wl,-z,max-page-size=16384` 重新编译引擎
+
+**1.0.7**：修复「引擎没有给出走法」。随包的 `pikafish.nnue` 之前是损坏的 zstd 流（解压到 56 MB 就报 `Data corruption detected`），引擎加载失败后在 `go` 时直接退出。换成与引擎配套的 2026-09-25 版网络，并同步替换 `jniLibs/arm64-v8a/libpikafish.so`；已在 Linux 版上验证能正常加载网络并给出走法。
 
 ## 开发者
 
