@@ -1,0 +1,16 @@
+# Normalise line endings on commit so a Windows checkout and the Linux CI checkout agree.
+* text=auto
+
+# Gradle's launcher must stay LF: a CRLF shebang fails on Linux with "/bin/sh^M".
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+
+# Binary assets. Explicit because git only heuristically detects binary, and one of these is
+# a 48 MB neural network that must not be line-ending mangled.
+*.jar binary
+*.jks binary
+*.so binary
+*.nnue binary
+*.png binary
+*.jpg binary
+*.jpeg binary

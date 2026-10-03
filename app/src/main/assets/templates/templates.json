@@ -1,0 +1,66 @@
+{
+  "cropSize": 96,
+  "codes": {
+    "b_jiang": [
+      "b_jiang_0"
+    ],
+    "b_ju": [
+      "b_ju_0",
+      "b_ju_1"
+    ],
+    "b_ma": [
+      "b_ma_0",
+      "b_ma_1"
+    ],
+    "b_pao": [
+      "b_pao_0",
+      "b_pao_1"
+    ],
+    "b_shi": [
+      "b_shi_0",
+      "b_shi_1"
+    ],
+    "b_xiang": [
+      "b_xiang_0",
+      "b_xiang_1"
+    ],
+    "b_zu": [
+      "b_zu_0",
+      "b_zu_1",
+      "b_zu_2",
+      "b_zu_3",
+      "b_zu_4"
+    ],
+    "r_bing": [
+      "r_bing_0",
+      "r_bing_1",
+      "r_bing_2",
+      "r_bing_3",
+      "r_bing_4"
+    ],
+    "r_jiang": [
+      "r_jiang_0"
+    ],
+    "r_ju": [
+      "r_ju_0",
+      "r_ju_1"
+    ],
+    "r_ma": [
+      "r_ma_0",
+      "r_ma_1"
+    ],
+    "r_pao": [
+      "r_pao_0",
+      "r_pao_1"
+    ],
+    "r_shi": [
+      "r_shi_0",
+      "r_shi_1"
+    ],
+    "r_xiang": [
+      "r_xiang_0",
+      "r_xiang_1"
+    ]
+  },
+  "total": 32
+}

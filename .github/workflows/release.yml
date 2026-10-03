@@ -1,0 +1,61 @@
+name: Release
+
+# Tag pushes publish the APKs. workflow_dispatch exists so a release can be re-run against an
+# existing tag without re-tagging (useful when a runner dies mid-build).
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish, e.g. v1.0.1"
+        required: true
+
+permissions:
+  contents: write     # softprops/action-gh-release creates the release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      # The reference captures under references/ have Chinese filenames. A C/POSIX locale
+      # leaves sun.jnu.encoding as ASCII and the JVM then cannot find 开局.jpg, so pin a
+      # UTF-8 locale for the whole job.
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Tests gate the release: a build that reads the board wrong is worse than no build.
+      # :verify exercises the real recognition code against references/; the corpus sweep
+      # under images/ is absent and reports itself skipped.
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest :verify:test --stacktrace
+
+      - name: Assemble release APKs
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: List APKs
+        run: ls -l app/build/outputs/apk/release/
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: app/build/outputs/apk/release/*.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true
