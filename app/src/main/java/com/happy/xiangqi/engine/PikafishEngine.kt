@@ -61,7 +61,9 @@ class PikafishEngine(private val context: Context) {
     suspend fun start(threads: Int = defaultThreads(), hashMb: Int = 64) =
         withContext(Dispatchers.IO) {
             val binary = File(context.applicationInfo.nativeLibraryDir, BINARY_NAME)
-            check(binary.exists()) { "引擎文件缺失: ${binary.absolutePath}" }
+            check(binary.exists()) {
+                "引擎文件缺失（安装包的引擎库只带 arm64-v8a）: ${binary.absolutePath}"
+            }
             check(binary.canExecute()) { "引擎文件不可执行: ${binary.absolutePath}" }
 
             val net = ensureNet()

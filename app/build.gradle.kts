@@ -7,8 +7,8 @@ plugins {
  * Version, in one place because the APK file name is built from it: a downloaded file should
  * say which build it is without anyone having to sha256 it.
  */
-val appVersionCode = 6
-val appVersionName = "1.0.5"
+val appVersionCode = 7
+val appVersionName = "1.0.6"
 
 android {
     namespace = "com.happy.xiangqi"
@@ -74,6 +74,15 @@ android {
     }
     packaging {
         resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*")
+        // PikafishEngine executes libpikafish.so as a child process out of
+        // applicationInfo.nativeLibraryDir. AGP's default packaging leaves native libraries
+        // inside the APK (android:extractNativeLibs="false"), so that directory holds no
+        // engine binary and every analyse reports "引擎文件缺失". Legacy packaging extracts
+        // the libraries to nativeLibraryDir at install time, which is what makes the
+        // executable reachable.
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
