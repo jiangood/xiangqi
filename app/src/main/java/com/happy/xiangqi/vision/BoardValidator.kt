@@ -34,12 +34,33 @@ object BoardValidator {
         if (pos.kingsFacing()) problems += "两个将帅在同一列，请调整识别"
 
         if (!homeRanksHold(reading.toFen())) {
-            problems += "棋盘朝向可能反了，请在设置里确认「红方在下」"
+            problems += "棋盘朝向无法判断（两种读法都不合法），请校准或重拍"
         }
         if (reading.ambiguous.isNotEmpty()) {
             problems += "${reading.ambiguous.size} 个棋子置信度偏低"
         }
         return problems
+    }
+
+    /**
+     * The same reading, with the orientation chosen so the confined pieces land on their own
+     * side of the board.
+     *
+     * Which end of a capture is red is not something the user should have to declare: the
+     * pieces say it. A general and its advisors never leave their palace and an elephant never
+     * crosses the river, and mirroring a position always drags one general into the opponent's
+     * palace, so at most one of the two readings describes a position that can occur in a game.
+     *
+     * Flipping here only changes how rows map onto the engine's ranks, never which squares
+     * were read, so it costs nothing and cannot introduce a new misread.
+     *
+     * If both orientations pass, or neither does, the reading is returned untouched: the caller's
+     * setting stands, and whichever of those it is, this is not the thing to report.
+     */
+    fun oriented(reading: BoardReading): BoardReading {
+        if (homeRanksHold(reading.toFen())) return reading
+        val flipped = reading.copy(flipped = !reading.flipped)
+        return if (homeRanksHold(flipped.toFen())) flipped else reading
     }
 
     /**

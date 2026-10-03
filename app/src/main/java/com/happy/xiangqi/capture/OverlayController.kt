@@ -2,34 +2,29 @@ package com.happy.xiangqi.capture
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.TextView
 import com.happy.xiangqi.core.Advisor
 import com.happy.xiangqi.engine.Analysis
-import com.happy.xiangqi.vision.BoardReading
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
 /**
- * Overlay windows: a small always-on-top button that triggers a capture, plus a full-screen
- * layer that draws the recommended move straight onto the captured board.
+ * Overlay windows: a small always-on-top button that triggers a capture, plus a card that
+ * reports the recommended move.
+ *
+ * The advice is text only. It used to cover the screen with the capture and draw the move
+ * onto the board, but the move is one line of Chinese notation — putting the game behind a
+ * screenshot to show it was more obstruction than help, and the piece marks were the part
+ * that needed checking, which the calibration screen already does properly.
  */
 class OverlayController(
     private val context: Context,
@@ -41,7 +36,7 @@ class OverlayController(
 
     private var button: View? = null
     private var status: TextView? = null
-    private var boardLayer: FrameLayout? = null
+    private var adviceLayer: FrameLayout? = null
 
     private val density = context.resources.displayMetrics.density
 
@@ -137,69 +132,45 @@ class OverlayController(
     }
 
     /**
-     * Draw the recognised board with the recommended move marked.
-     * [bitmap] may be null to keep the previous capture.
+     * Show the recommended move as text. Replaces whatever was shown before.
      */
-    fun showBoard(bitmap: Bitmap?, reading: BoardReading, analysis: Analysis?) {
+    fun showAdvice(analysis: Analysis) {
         handler.post {
-            ensureBoardLayer()
-            val layer = boardLayer ?: return@post
+            val layer = ensureAdviceLayer() ?: return@post
             layer.removeAllViews()
-
-            val wmLp = (layer.layoutParams as WindowManager.LayoutParams)
-            wmLp.width = WindowManager.LayoutParams.MATCH_PARENT
-            wmLp.height = WindowManager.LayoutParams.MATCH_PARENT
-            runCatching { wm.updateViewLayout(layer, wmLp) }
-
-            if (bitmap != null) {
-                layer.addView(ImageView(context).apply {
-                    setImageBitmap(bitmap)
-                    scaleType = ImageView.ScaleType.FIT_XY
-                }, FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ))
-            }
-
-            layer.addView(BoardOverlayView(context).apply {
-                this.reading = reading
-                this.analysis = analysis
-            }, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            ))
-
-            analysis?.let { a ->
-                layer.addView(makeAdviceCard(a), FrameLayout.LayoutParams(
+            layer.addView(
+                makeAdviceCard(analysis),
+                FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
                     gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    bottomMargin = dp(56)
-                })
-            }
-
-            // auto-dismiss so the overlay never blocks the game
-            layer.postDelayed({ hideBoard() }, DISMISS_MS)
+                    bottomMargin = dp(72)
+                }
+            )
+            // auto-dismiss so the advice never sits on top of the game
+            layer.postDelayed({ hideAdvice() }, DISMISS_MS)
         }
     }
 
     private fun makeAdviceCard(a: Analysis): View {
         val best = a.best
-        val box = LinearLayoutBox(context)
-        val pad = dp(14)
-        box.setPadding(pad, dp(10), pad, dp(10))
+        val box = LinearLayoutBox(context).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(0xF0121212.toInt())
+                setStroke(dp(1), 0x40FFFFFF)
+            }
+        }
+        val pad = dp(18)
+        box.setPadding(pad, dp(12), pad, dp(12))
 
-        val title = text("推荐走法", 13f, 0xFFB0B0B0.toInt())
-        box.addView(title)
-
-        val main = text(best?.chinese ?: "—", 26f, Color.WHITE, bold = true)
-        box.addView(main)
+        box.addView(text("推荐走法", 13f, 0xFFB0B0B0.toInt()))
+        box.addView(text(best?.chinese ?: "—", 30f, Color.WHITE, bold = true))
 
         val meta = StringBuilder()
         meta.append("评分 ").append(best?.scoreText() ?: "—")
         meta.append("   深度 ").append(a.depth)
-        meta.append("   ${a.nodes} 节点")
         meta.append("   ${a.elapsedMs}ms")
         box.addView(text(meta.toString(), 12f, 0xFF9E9E9E.toInt()))
 
@@ -224,8 +195,8 @@ class OverlayController(
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
-    private fun ensureBoardLayer() {
-        if (boardLayer != null) return
+    private fun ensureAdviceLayer(): FrameLayout? {
+        adviceLayer?.let { return it }
         val layer = FrameLayout(context)
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -236,19 +207,19 @@ class OverlayController(
             android.graphics.PixelFormat.TRANSLUCENT
         )
         p.gravity = Gravity.TOP or Gravity.START
-        boardLayer = layer
-        runCatching { wm.addView(layer, p) }
+        adviceLayer = layer
+        return if (runCatching { wm.addView(layer, p) }.isSuccess) layer else null
     }
 
-    fun hideBoard() {
+    fun hideAdvice() {
         handler.post {
-            boardLayer?.let { runCatching { wm.removeView(it) } }
-            boardLayer = null
+            adviceLayer?.let { runCatching { wm.removeView(it) } }
+            adviceLayer = null
         }
     }
 
     fun destroy() {
-        hideBoard()
+        hideAdvice()
         button?.let { runCatching { wm.removeView(it) } }
         button = null
         status = null
@@ -274,114 +245,4 @@ private class LinearLayoutBox(context: Context) : android.widget.LinearLayout(co
     init {
         orientation = VERTICAL
     }
-}
-
-/**
- * Draws the board: the piece just captured, the recommended origin and destination, and
- * an arrow between them. Coordinates come from the recogniser's refined lattice, so the
- * marks line up with the real pieces even though the game is not perfectly uniform.
- */
-@SuppressLint("ViewConstructor")
-class BoardOverlayView(context: Context) : View(context) {
-
-    var reading: BoardReading? = null
-    var analysis: Analysis? = null
-
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 9f
-        color = 0xFFFFD54F.toInt()
-    }
-    private val fromPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = 0x5500E5FF
-    }
-    private val toPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = 0x88FF5252.toInt()
-    }
-    private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 11f
-        strokeCap = Paint.Cap.ROUND
-        color = 0xFFFFD54F.toInt()
-    }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 52f
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    private val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xCC000000.toInt()
-    }
-    private val debugPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-        color = 0x8000FF00.toInt()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val r = reading ?: return
-        val g = r.geometry
-        val radius = (min(g.stepX, g.stepY) * 0.44).toFloat()
-
-        canvas.drawColor(0x55000000)
-
-        if (BuildConfigDebug.enabled) {
-            for (c in r.cells) {
-                canvas.drawCircle(c.centreX, c.centreY, radius, debugPaint)
-            }
-        }
-
-        val a = analysis ?: return
-        val best = a.best ?: return
-        val from = com.happy.xiangqi.engine.Move.from(best.move)
-        val to = com.happy.xiangqi.engine.Move.to(best.move)
-        // Move ranks are in engine numbering; map them onto rows of this capture.
-        val fx = g.centreX(com.happy.xiangqi.engine.Board.file(from)).toFloat()
-        val fy = g.centreY(r.screenRank(com.happy.xiangqi.engine.Board.rank(from))).toFloat()
-        val tx = g.centreX(com.happy.xiangqi.engine.Board.file(to)).toFloat()
-        val ty = g.centreY(r.screenRank(com.happy.xiangqi.engine.Board.rank(to))).toFloat()
-
-        canvas.drawCircle(fx, fy, radius, fromPaint)
-        canvas.drawCircle(tx, ty, radius, toPaint)
-        canvas.drawCircle(fx, fy, radius, ringPaint)
-        canvas.drawCircle(tx, ty, radius, ringPaint)
-
-        // arrow from source to target, trimmed so the heads sit inside the rings
-        val dx = tx - fx; val dy = ty - fy
-        val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
-        val ux = dx / len; val uy = dy / len
-        val startX = fx + ux * radius * 0.8f
-        val startY = fy + uy * radius * 0.8f
-        val endX = tx - ux * radius * 0.95f
-        val endY = ty - uy * radius * 0.95f
-        canvas.drawLine(startX, startY, endX, endY, arrowPaint)
-
-        // arrow head
-        val hw = 34f; val hl = 52f
-        val px = -uy; val py = ux
-        canvas.drawLine(endX, endY, endX - ux * hl + px * hw, endY - uy * hl + py * hw, arrowPaint)
-        canvas.drawLine(endX, endY, endX - ux * hl - px * hw, endY - uy * hl - py * hw, arrowPaint)
-
-        // label near the destination
-        val label = best.chinese
-        canvas.drawRoundRect(
-            RectF(endX - 92f, endY - radius - 78f, endX + 92f, endY - radius - 16f),
-            12f, 12f, tagPaint
-        )
-        val tw = textPaint.measureText(label)
-        canvas.drawText(
-            label,
-            endX - tw / 2f,
-            endY - radius - 32f,
-            textPaint
-        )
-    }
-}
-
-/** Debug switch, replaced by BuildConfig.DEBUG in a real build variant. */
-object BuildConfigDebug {
-    var enabled = false
 }

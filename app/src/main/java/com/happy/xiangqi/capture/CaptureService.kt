@@ -163,29 +163,33 @@ class CaptureService : Service() {
         val bmp = withContext(Dispatchers.IO) { grabOnce(reader) }
         if (bmp == null) { overlay?.showMessage("截图失败，请重试"); return }
 
-        val reading = withContext(Dispatchers.Default) {
-            val mat = com.happy.xiangqi.capture.BmpMat.toMat(bmp)
-            try {
-                recogniser.recognise(
-                    mat, Advisor.settings.playAsRed, Advisor.settings.geometry(),
-                    flipped = !Advisor.settings.redAtBottom
-                )
-            } finally {
-                mat.release()
+        val reading = com.happy.xiangqi.vision.BoardValidator.oriented(
+            withContext(Dispatchers.Default) {
+                val mat = com.happy.xiangqi.capture.BmpMat.toMat(bmp)
+                try {
+                    recogniser.recognise(
+                        mat, Advisor.settings.playAsRed, Advisor.settings.geometry(),
+                        flipped = !Advisor.settings.redAtBottom
+                    )
+                } finally {
+                    mat.release()
+                }
             }
-        }
+        )
         Advisor.publishReading(reading)
 
         val problems = validate(reading)
         if (problems.isNotEmpty()) {
             Log.w(TAG, "recognition problems: $problems")
             overlay?.showMessage("识别可能有误")
-            overlay?.showBoard(bmp, reading, null)
             return
         }
 
         val eng = engine
-        if (eng == null) { overlay?.showBoard(bmp, reading, null); return }
+        if (eng == null) {
+            overlay?.showMessage("引擎未就绪")
+            return
+        }
 
         overlay?.showBubble("思考中…")
         val fen = reading.toFen()
@@ -194,11 +198,10 @@ class CaptureService : Service() {
         val best = analysis.best
         if (best == null) {
             overlay?.showMessage("引擎没有给出走法（可能已经绝杀或仅剩将死）")
-            overlay?.showBoard(bmp, reading, null)
             return
         }
         Log.i(TAG, "advice ${best.chinese} score=${best.scoreText()} depth=${analysis.depth}")
-        overlay?.showBoard(bmp, reading, analysis)
+        overlay?.showAdvice(analysis)
     }
 
     /** Sanity checks on a recognised board. */

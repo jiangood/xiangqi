@@ -98,6 +98,81 @@ class BoardValidatorTest {
         )
     }
 
+    /**
+     * The orientation is decided from the pieces, not declared by the user. Mirroring a
+     * position always drags a general into the opponent's palace, so exactly one of the two
+     * readings is a position a game can reach.
+     */
+    @Test
+    fun `a mirrored board is turned the right way up automatically`() {
+        val mirrored: Map<Pair<Int, Int>, String> =
+            startPosition.entries.associate { (k, v) -> (k.first to (9 - k.second)) to v }
+
+        val fixed = BoardValidator.oriented(reading(mirrored))
+        assertTrue(
+            "the mirrored capture should have been flipped: ${fixed.toFen()}",
+            fixed.flipped
+        )
+        assertEquals(
+            "flipping must recover the standard start position",
+            reading(startPosition).toFen(),
+            fixed.toFen()
+        )
+        assertEquals(emptyList<String>(), BoardValidator.validate(fixed))
+    }
+
+    @Test
+    fun `an upright board is left alone`() {
+        val asRead = reading(startPosition)
+        val oriented = BoardValidator.oriented(asRead)
+        assertFalse("nothing to fix here", oriented.flipped)
+        assertEquals(asRead.toFen(), oriented.toFen())
+    }
+
+    /**
+     * Flipping only re-numbers the rows; it must never move a piece. If it did, the position
+     * handed to the engine would no longer be the position on screen.
+     */
+    @Test
+    fun `orientation only renumbers the ranks, never the squares`() {
+        val asRead = reading(mirror(startPosition))
+        val oriented = BoardValidator.oriented(asRead)
+
+        assertTrue("the mirrored capture should have been flipped", oriented.flipped)
+        assertEquals(
+            "flipping must return the very same squares that were read",
+            asRead.cells,
+            oriented.cells
+        )
+        assertEquals(
+            "and must produce the same position as reading it upright",
+            reading(startPosition).toFen(),
+            oriented.toFen()
+        )
+    }
+
+    /**
+     * When the rule cannot tell — both readings legal, or neither — the reading is handed
+     * back untouched rather than guessed at.
+     */
+    @Test
+    fun `an inconclusive position is not flipped`() {
+        // Just the two generals, each already in its own palace: legal either way up.
+        val ambiguous = mapOf((4 to 0) to "b_jiang", (4 to 9) to "r_jiang")
+        val asRead = reading(ambiguous)
+        assertTrue(BoardValidator.homeRanksHold(asRead.toFen()))
+        assertEquals(asRead.toFen(), BoardValidator.oriented(asRead).toFen())
+
+        // A position that is illegal however you read it is likewise left as-is, so whatever
+        // the real problem is keeps being reported instead of being papered over by a flip.
+        val broken = mapOf((4 to 4) to "r_jiang")
+        val asBroken = reading(broken)
+        assertEquals(asBroken.toFen(), BoardValidator.oriented(asBroken).toFen())
+    }
+
+    private fun mirror(codes: Map<Pair<Int, Int>, String>) =
+        codes.entries.associate { (k, v) -> (k.first to (9 - k.second)) to v }
+
     @Test
     fun `low confidence squares are reported`() {
         val cell = CellReading(4, 0, "b_jiang", 0.5f, 0.05f, 0f, 0f, 0f, 0f)

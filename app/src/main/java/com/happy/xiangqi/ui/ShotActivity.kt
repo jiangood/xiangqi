@@ -199,17 +199,19 @@ class ShotActivity : AppCompatActivity() {
 
             status.text = "识别中…"
             progress.visibility = View.VISIBLE
-            val read = withContext(Dispatchers.Default) {
-                val mat = BmpMat.toMat(bmp)
-                try {
-                    rec.recognise(
-                        mat, Advisor.settings.playAsRed, geometry,
-                        flipped = !Advisor.settings.redAtBottom
-                    )
-                } finally {
-                    mat.release()
+            val read = BoardValidator.oriented(
+                withContext(Dispatchers.Default) {
+                    val mat = BmpMat.toMat(bmp)
+                    try {
+                        rec.recognise(
+                            mat, Advisor.settings.playAsRed, geometry,
+                            flipped = !Advisor.settings.redAtBottom
+                        )
+                    } finally {
+                        mat.release()
+                    }
                 }
-            }
+            )
             val problems = BoardValidator.validate(read)
             if (problems.isNotEmpty()) {
                 show(read, null, problems.joinToString("；"), System.currentTimeMillis() - t0)

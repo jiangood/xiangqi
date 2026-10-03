@@ -228,17 +228,19 @@ class CalibrationActivity : AppCompatActivity() {
         val geometry = tunedGeometry(bmp)
         lifecycleScope.launch {
             val t0 = System.currentTimeMillis()
-            val result = withContext(Dispatchers.Default) {
-                val mat = BmpMat.toMat(bmp)
-                try {
-                    rec.recognise(
-                        mat, Advisor.settings.playAsRed, geometry,
-                        flipped = !Advisor.settings.redAtBottom
-                    )
-                } finally {
-                    mat.release()
+            val result = com.happy.xiangqi.vision.BoardValidator.oriented(
+                withContext(Dispatchers.Default) {
+                    val mat = BmpMat.toMat(bmp)
+                    try {
+                        rec.recognise(
+                            mat, Advisor.settings.playAsRed, geometry,
+                            flipped = !Advisor.settings.redAtBottom
+                        )
+                    } finally {
+                        mat.release()
+                    }
                 }
-            }
+            )
             val ms = System.currentTimeMillis() - t0
             reading = result
             val annotated = annotate(bmp, result)
