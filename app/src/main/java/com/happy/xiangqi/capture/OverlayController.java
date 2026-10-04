@@ -182,14 +182,7 @@ public class OverlayController {
         int pad = dp(18);
         box.setPadding(pad, dp(12), pad, dp(12));
 
-        box.addView(text("推荐走法", 13f, 0xFFB0B0B0, false));
         box.addView(text(best != null ? best.chinese : "—", 30f, Color.WHITE, true));
-
-        StringBuilder meta = new StringBuilder();
-        meta.append("评分 ").append(best != null ? best.scoreText() : "—");
-        meta.append("   深度 ").append(a.depth);
-        meta.append("   ").append(a.elapsedMs).append("ms");
-        box.addView(text(meta.toString(), 12f, 0xFF9E9E9E, false));
 
         return box;
     }

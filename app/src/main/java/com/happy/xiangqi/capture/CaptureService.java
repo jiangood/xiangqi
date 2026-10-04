@@ -279,6 +279,8 @@ public class CaptureService extends Service {
         Log.i(TAG, "advice " + best.chinese + " score=" + best.scoreText() + " depth=" + analysis.depth);
         if (overlay != null) {
             overlay.showAdvice(analysis);
+            // Clear the "思考中…" caption: advice is up, the button is ready for the next tap.
+            overlay.showBubble("点击识别");
         }
     }
 
