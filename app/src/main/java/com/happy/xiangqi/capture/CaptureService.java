@@ -91,7 +91,7 @@ public class CaptureService extends Service {
         thread.start();
         handler = new Handler(thread.getLooper());
         startForegroundNotification();
-        overlay = new OverlayController(this, this::onCaptureRequested);
+        overlay = new OverlayController(this, this::onCaptureRequested, this::onRecogniseRequested);
     }
 
     @Override
@@ -207,6 +207,101 @@ public class CaptureService extends Service {
         });
     }
 
+    /**
+     * Called by the floating 识图 button. Runs the same capture + recognition as the advice
+     * pipeline but stops before the engine, then reports the raw reading and every validation
+     * problem. This is a debugging path: it makes the recognition result visible on the device
+     * instead of only in logcat.
+     */
+    public void onRecogniseRequested() {
+        if (busy) {
+            return;
+        }
+        executor.execute(() -> {
+            busy = true;
+            try {
+                recogniseOnly();
+            } catch (Throwable t) {
+                Log.e(TAG, "recognition failed", t);
+                if (overlay != null) {
+                    overlay.showDetail("识图异常",
+                            t.getClass().getSimpleName() + ": " + t.getMessage(),
+                            0xFFFF6B6B);
+                }
+            } finally {
+                busy = false;
+            }
+        });
+    }
+
+    /** Screenshot -> recognise only. Report the reading, or the failure details. */
+    private void recogniseOnly() {
+        ImageReader reader = imageReader;
+        if (reader == null) {
+            if (overlay != null) {
+                overlay.showMessage("屏幕捕获未就绪");
+            }
+            return;
+        }
+        if (overlay != null) {
+            overlay.showBubble("识图中…");
+        }
+        Bitmap bmp = grabOnce(reader);
+        if (bmp == null) {
+            if (overlay != null) {
+                overlay.showMessage("截图失败，请重试");
+            }
+            return;
+        }
+
+        BoardReading reading;
+        Mat mat = BmpMat.toMat(bmp);
+        try {
+            reading = BoardValidator.oriented(recogniser().recognise(
+                    mat, true, Advisor.getSettings().geometry(), false));
+        } finally {
+            mat.release();
+        }
+        Advisor.publishReading(reading);
+
+        StringBuilder body = new StringBuilder();
+        body.append("FEN: ").append(reading.toFen().split(" ")[0])
+                .append("\n置信度: ")
+                .append(String.format(java.util.Locale.US, "%.3f", reading.confidence))
+                .append("   翻转: ").append(reading.flipped ? "是" : "否")
+                .append("\n格点: ").append(Math.round(reading.geometry.originX)).append(",")
+                .append(Math.round(reading.geometry.originY))
+                .append("  步长: ").append(Math.round(reading.geometry.stepX)).append("×")
+                .append(Math.round(reading.geometry.stepY));
+
+        List<String> problems = validate(reading);
+        if (!problems.isEmpty()) {
+            Log.w(TAG, "recognition problems: " + problems);
+            Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
+                    + " conf=" + reading.confidence + " flipped=" + reading.flipped
+                    + " geo=" + reading.geometry);
+            java.io.File dump = dumpFrame(bmp);
+            body.append("\n问题:");
+            for (String p : problems) {
+                body.append("\n· ").append(p);
+            }
+            if (dump != null) {
+                body.append("\n已存帧: ").append(dump.getName());
+            }
+            if (overlay != null) {
+                overlay.showDetail("识图失败", body.toString(), 0xFFFF6B6B);
+                overlay.showBubble("识图失败");
+            }
+            return;
+        }
+
+        Log.i(TAG, "recognised " + reading.getPieceCount() + " pieces, conf=" + reading.confidence);
+        if (overlay != null) {
+            overlay.showDetail("识图成功（未调用引擎）", body.toString(), 0xFF6BCB77);
+            overlay.showBubble("识图成功");
+        }
+    }
+
     private void runPipeline() {
         ImageReader reader = imageReader;
         if (reader == null) {
@@ -290,11 +385,11 @@ public class CaptureService extends Service {
     }
 
     /** Save the exact frame the recogniser was handed, so a bad reading can be inspected. */
-    private void dumpFrame(Bitmap bmp) {
+    private java.io.File dumpFrame(Bitmap bmp) {
         try {
             java.io.File dir = getExternalFilesDir(null);
             if (dir == null) {
-                return;
+                return null;
             }
             java.io.File out = new java.io.File(dir, "cap_" + System.currentTimeMillis() + ".png");
             try (java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
@@ -302,8 +397,10 @@ public class CaptureService extends Service {
             }
             Log.w(TAG, "dumped frame " + bmp.getWidth() + "x" + bmp.getHeight()
                     + " to " + out.getAbsolutePath());
+            return out;
         } catch (Exception e) {
             Log.w(TAG, "dump frame failed", e);
+            return null;
         }
     }
 

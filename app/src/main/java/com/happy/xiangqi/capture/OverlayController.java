@@ -30,9 +30,12 @@ import com.happy.xiangqi.engine.MoveAdvice;
 public class OverlayController {
 
     private static final long DISMISS_MS = 9000L;
+    /** Recognition details are longer than a move, so they stay up a little longer. */
+    private static final long DETAIL_DISMISS_MS = 15000L;
 
     private final Context context;
     private final Runnable onCaptureTapped;
+    private final Runnable onRecogniseTapped;
     private final WindowManager wm;
     private final Handler handler = new Handler(Looper.getMainLooper());
     /** Single pending auto-dismiss; replaced on every new advice so the countdown restarts. */
@@ -49,9 +52,10 @@ public class OverlayController {
     private int startY;
     private boolean moved;
 
-    public OverlayController(Context context, Runnable onCaptureTapped) {
+    public OverlayController(Context context, Runnable onCaptureTapped, Runnable onRecogniseTapped) {
         this.context = context;
         this.onCaptureTapped = onCaptureTapped;
+        this.onRecogniseTapped = onRecogniseTapped;
         this.wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
         this.density = context.getResources().getDisplayMetrics().density;
     }
@@ -75,7 +79,24 @@ public class OverlayController {
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setBackgroundResource(android.R.drawable.btn_default);
         btn.setPadding(dp(12), dp(10), dp(12), dp(10));
-        root.addView(btn, new FrameLayout.LayoutParams(dp(64), dp(48)));
+        FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(dp(64), dp(48));
+        btnParams.gravity = Gravity.TOP | Gravity.START;
+        root.addView(btn, btnParams);
+
+        // Debug companion to 支招: recognise the board only, without calling the engine, so the
+        // raw reading (and any recognition problems) can be checked on the device.
+        TextView recognise = new TextView(context);
+        recognise.setText("识图");
+        recognise.setTextColor(Color.WHITE);
+        recognise.setTextSize(15f);
+        recognise.setGravity(Gravity.CENTER);
+        recognise.setTypeface(Typeface.DEFAULT_BOLD);
+        recognise.setBackgroundResource(android.R.drawable.btn_default);
+        recognise.setPadding(dp(12), dp(10), dp(12), dp(10));
+        FrameLayout.LayoutParams radParams = new FrameLayout.LayoutParams(dp(64), dp(48));
+        radParams.gravity = Gravity.TOP | Gravity.START;
+        radParams.leftMargin = dp(68);
+        root.addView(recognise, radParams);
 
         TextView st = new TextView(context);
         st.setText("点击识别");
@@ -124,7 +145,11 @@ public class OverlayController {
                 }
                 case MotionEvent.ACTION_UP:
                     if (!moved) {
-                        onCaptureTapped.run();
+                        if (hits(recognise, ev)) {
+                            onRecogniseTapped.run();
+                        } else {
+                            onCaptureTapped.run();
+                        }
                     }
                     return true;
                 default:
@@ -174,6 +199,48 @@ public class OverlayController {
             handler.removeCallbacks(dismissAdvice);
             handler.postDelayed(dismissAdvice, DISMISS_MS);
         });
+    }
+
+    /**
+     * Show a multi-line recognition/debug card. Used by the 识图 button to surface the raw
+     * reading and any problems, which the one-line caption is too small for.
+     */
+    public void showDetail(String title, String body, int titleColor) {
+        handler.post(() -> {
+            FrameLayout layer = ensureAdviceLayer();
+            if (layer == null) {
+                return;
+            }
+            layer.removeAllViews();
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.bottomMargin = dp(72);
+            layer.addView(makeDetailCard(title, body, titleColor), lp);
+            handler.removeCallbacks(dismissAdvice);
+            handler.postDelayed(dismissAdvice, DETAIL_DISMISS_MS);
+        });
+    }
+
+    private View makeDetailCard(String title, String body, int titleColor) {
+        LinearLayoutBox box = new LinearLayoutBox(context);
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(14));
+        background.setColor(0xF0121212);
+        background.setStroke(dp(1), 0x40FFFFFF);
+        box.setBackground(background);
+        int pad = dp(18);
+        box.setPadding(pad, dp(12), pad, dp(12));
+
+        box.addView(text(title, 17f, titleColor, true));
+
+        TextView detail = text(body, 13f, 0xFFEDEDED, false);
+        detail.setPadding(0, dp(8), 0, 0);
+        detail.setMaxWidth(dp(300));
+        box.addView(detail);
+
+        return box;
     }
 
     private View makeAdviceCard(Analysis a) {
@@ -253,6 +320,12 @@ public class OverlayController {
 
     private int dp(int v) {
         return (int) (v * density);
+    }
+
+    /** True when the touch landed inside the given view, in the root's coordinates. */
+    private static boolean hits(View v, MotionEvent ev) {
+        return ev.getX() >= v.getLeft() && ev.getX() <= v.getRight()
+                && ev.getY() >= v.getTop() && ev.getY() <= v.getBottom();
     }
 
     private int overlayType() {
