@@ -35,6 +35,8 @@ public class OverlayController {
     private final Runnable onCaptureTapped;
     private final WindowManager wm;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /** Single pending auto-dismiss; replaced on every new advice so the countdown restarts. */
+    private final Runnable dismissAdvice = this::hideAdvice;
     private final float density;
 
     private View button;
@@ -166,8 +168,11 @@ public class OverlayController {
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             lp.bottomMargin = dp(72);
             layer.addView(makeAdviceCard(analysis), lp);
-            // auto-dismiss so the advice never sits on top of the game
-            layer.postDelayed(this::hideAdvice, DISMISS_MS);
+            // auto-dismiss so the advice never sits on top of the game; a new tap restarts the
+            // countdown instead of stacking another pending dismissal (which would hide the
+            // newest card at the first tap's 9s mark)
+            handler.removeCallbacks(dismissAdvice);
+            handler.postDelayed(dismissAdvice, DISMISS_MS);
         });
     }
 
@@ -222,6 +227,7 @@ public class OverlayController {
     }
 
     public void hideAdvice() {
+        handler.removeCallbacks(dismissAdvice);
         handler.post(() -> {
             if (adviceLayer != null) {
                 try {
