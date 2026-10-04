@@ -400,13 +400,19 @@ public class CaptureService extends Service {
             }
             return;
         }
-        if (overlay != null && !auto) {
-            overlay.showBubble("识别中…");
+        if (overlay != null) {
+            // Auto mode shows the same two beats as a manual tap, prefixed so the loop reads as
+            // alive; it falls back to 自动支招中 before the tick ends, so the caption is only
+            // busy while a frame is actually being processed.
+            overlay.showBubble(auto ? "自动识别中…" : "识别中…");
         }
         Bitmap bmp = grabOnce(reader);
         if (bmp == null) {
             if (overlay != null && !auto) {
                 overlay.showMessage("截图失败，请重试");
+            }
+            if (auto) {
+                autoIdleBubble();
             }
             return;
         }
@@ -435,6 +441,7 @@ public class CaptureService extends Service {
                     + " conf=" + reading.confidence + " flipped=" + reading.flipped
                     + " geo=" + reading.geometry);
             if (auto) {
+                autoIdleBubble();
                 return;
             }
             dumpFrame(bmp);
@@ -451,6 +458,7 @@ public class CaptureService extends Service {
         // Step 2: in auto mode only a position that differs from the last advised one is worth
         // a search. The player's own move and the opponent's reply both land here as a change.
         if (auto && fen.equals(lastAutoFen)) {
+            autoIdleBubble();
             return;
         }
 
@@ -459,11 +467,14 @@ public class CaptureService extends Service {
             if (overlay != null && !auto) {
                 overlay.showMessage("引擎未就绪");
             }
+            if (auto) {
+                autoIdleBubble();
+            }
             return;
         }
 
         if (overlay != null) {
-            overlay.showBubble(auto ? "自动支招中…" : "思考中…");
+            overlay.showBubble(auto ? "自动计算中…" : "思考中…");
         }
         Analysis analysis = eng.analyse(fen, PikafishEngine.THINK_TIME_MS);
         Advisor.publishAnalysis(analysis);
@@ -471,6 +482,9 @@ public class CaptureService extends Service {
         if (best == null) {
             if (overlay != null && !auto) {
                 overlay.showMessage("引擎没有给出走法（可能已经绝杀或仅剩将死）");
+            }
+            if (auto) {
+                autoIdleBubble();
             }
             return;
         }
@@ -483,6 +497,13 @@ public class CaptureService extends Service {
             overlay.showAdvice(analysis);
             // Clear the "思考中…" caption: advice is up, the button is ready for the next tap.
             overlay.showBubble(auto ? "自动支招中" : "点击识别");
+        }
+    }
+
+    /** Put the button caption back to its auto-idle text after a transient state. */
+    private void autoIdleBubble() {
+        if (overlay != null) {
+            overlay.showBubble("自动支招中");
         }
     }
 
