@@ -16,3 +16,8 @@ circles.npy
 
 # Test sidecars: a golden-file mismatch writes one of these for diffing.
 *.actual.txt
+
+# Locally dropped release artifacts and engine packages. The APK is reproduced by
+# ./gradlew :app:assembleRelease; the zip is a downloaded Pikafish package.
+/*.apk
+/*.zip
