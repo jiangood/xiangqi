@@ -116,6 +116,10 @@ public class OverlayController {
         st.setTextSize(11f);
         st.setPadding(dp(6), dp(4), dp(6), dp(4));
         st.setBackgroundColor(0xC0202020);
+        // The caption also carries error text ("识别有误：…"), which can be a whole sentence.
+        // Bound it to the screen width and let it wrap instead of running off the edge.
+        st.setSingleLine(false);
+        st.setMaxWidth(context.getResources().getDisplayMetrics().widthPixels - dp(16));
         FrameLayout.LayoutParams stParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         stParams.topMargin = dp(50);
@@ -188,7 +192,9 @@ public class OverlayController {
     }
 
     public void showMessage(String text) {
-        showBubble(text.length() > 12 ? text.substring(0, 12) : text);
+        // Was truncated to 12 characters, which cut error text like
+        // "识别有误：棋盘朝向无法判断…" mid-sentence. The caption now wraps instead.
+        showBubble(text);
     }
 
     /** Show the recommended move as text, anchored to the bottom of the phone. */
