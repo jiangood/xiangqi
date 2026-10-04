@@ -412,14 +412,22 @@ public class BoardRecogniser {
         Mat win = window;
         Mat small = shrunk;
 
+        // Follow the board's scale: the templates are 96 px cuts from the reference
+        // capture, so a screen that draws the pieces larger needs a proportionally larger
+        // window before it is resized back down to CANON for scoring.
+        int winW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
+        int winH = clampWindow((int) Math.round(CANON * (g.stepY / REFERENCE.stepY)));
+        double offsetScaleX = winW / (double) CANON;
+        double offsetScaleY = winH / (double) CANON;
+
         for (int rank = 0; rank < 10; rank++) {
             for (int file = 0; file < 9; file++) {
                 double cx = g.centreX(file);
                 double cy = g.centreY(rank);
-                int x0 = (int) Math.round(cx - CANON / 2.0);
-                int y0 = (int) Math.round(cy - CANON / 2.0);
+                int x0 = (int) Math.round(cx - winW / 2.0);
+                int y0 = (int) Math.round(cy - winH / 2.0);
 
-                if (contrast(src, x0, y0) < contrastThreshold) {
+                if (contrast(src, x0, y0, winW, winH) < contrastThreshold) {
                     cells.add(new CellReading(file, rank, null, -1f, 0f,
                             (float) cx, (float) cy, 0f, 0f));
                     continue;
@@ -432,9 +440,9 @@ public class BoardRecogniser {
                 double bestDy = 0.0;
                 for (double dy : offsets) {
                     for (double dx : offsets) {
-                        int sx = (int) (x0 + dx);
-                        int sy = (int) (y0 + dy);
-                        if (!copyWindow(src, sx, sy, win)) {
+                        int sx = (int) (x0 + dx * offsetScaleX);
+                        int sy = (int) (y0 + dy * offsetScaleY);
+                        if (!copyWindow(src, sx, sy, winW, winH, win)) {
                             continue;
                         }
                         Imgproc.resize(win, small, new Size(CANON, CANON));
@@ -459,8 +467,8 @@ public class BoardRecogniser {
                         if (lb > bestScore) {
                             bestScore = lb;
                             bestCode = lc;
-                            bestDx = dx;
-                            bestDy = dy;
+                            bestDx = dx * offsetScaleX;
+                            bestDy = dy * offsetScaleY;
                             bestMargin = lo < -1f ? lb : lb - lo;
                         }
                     }
@@ -491,17 +499,21 @@ public class BoardRecogniser {
         }
     }
 
-    /** Copy a CANON x CANON window, clamped to the frame; false if the crop is empty. */
-    private boolean copyWindow(Mat src, int x, int y, Mat dst) {
+    /** Copy a winW x winH window, clamped to the frame; false if the crop is empty. */
+    private boolean copyWindow(Mat src, int x, int y, int w, int h, Mat dst) {
         int sw = src.cols();
         int sh = src.rows();
-        if (sw < CANON || sh < CANON) {
+        if (sw < w || sh < h) {
             return false;
         }
-        int sx = Math.min(Math.max(x, 0), sw - CANON);
-        int sy = Math.min(Math.max(y, 0), sh - CANON);
-        src.submat(new Rect(sx, sy, CANON, CANON)).copyTo(dst);
+        int sx = Math.min(Math.max(x, 0), sw - w);
+        int sy = Math.min(Math.max(y, 0), sh - h);
+        src.submat(new Rect(sx, sy, w, h)).copyTo(dst);
         return true;
+    }
+
+    private static int clampWindow(int v) {
+        return Math.max(MIN_WINDOW, Math.min(MAX_WINDOW, v));
     }
 
     private void readPixels(Mat m) {
@@ -517,13 +529,13 @@ public class BoardRecogniser {
     }
 
     /** Mean absolute contrast inside the central disc; high for a piece, low for bare board. */
-    private float contrast(Mat src, int x0, int y0) {
+    private float contrast(Mat src, int x0, int y0, int winW, int winH) {
         int sw = src.cols();
         int sh = src.rows();
-        int sx = Math.min(Math.max(x0, 0), Math.max(sw - CANON, 0));
-        int sy = Math.min(Math.max(y0, 0), Math.max(sh - CANON, 0));
-        int w = Math.min(CANON, sw - sx);
-        int h = Math.min(CANON, sh - sy);
+        int sx = Math.min(Math.max(x0, 0), Math.max(sw - winW, 0));
+        int sy = Math.min(Math.max(y0, 0), Math.max(sh - winH, 0));
+        int w = Math.min(winW, sw - sx);
+        int h = Math.min(winH, sh - sy);
         if (w <= 0 || h <= 0) {
             return 0f;
         }
@@ -583,8 +595,33 @@ public class BoardRecogniser {
      * Size of the square window cropped from the screenshot, and the size the piece
      * templates are stored at. They are the same number on purpose: see the size check
      * in {@link #load()}.
+     *
+     * <p>This is the window against the 1080-wide reference capture the templates came
+     * from; a screen that draws the board larger or smaller crops a proportionally
+     * larger or smaller window. See {@link #REF_STEP_X}.
      */
     public static final int CANON = 96;
+
+    /**
+     * Lattice step, in pixels, of the 1080x2362 capture the bundled templates were cut
+     * from, taken from {@link BoardGeometry#DEFAULT} so the layout has one source.
+     *
+     * <p>Keeping this here is what makes the recogniser scale-aware. The templates are
+     * fixed 96 px images, so the window cropped around each intersection has to grow with
+     * the board: on a 1440-wide screen the pieces are ~1.33x larger, and a fixed 96 px
+     * window would frame only the middle of a piece. That framing mismatch used to read as
+     * zero pieces (and therefore "未找到红帅") on every screen that is not the reference
+     * width, which is exactly what the floating capture hit on a higher-resolution phone
+     * while a 1080-wide game screenshot still worked.
+     */
+    private static final int REFERENCE_WIDTH = 1080;
+    private static final int REFERENCE_HEIGHT = 2362;
+    private static final BoardGeometry REFERENCE =
+            BoardGeometry.fromFractions(REFERENCE_WIDTH, REFERENCE_HEIGHT, BoardGeometry.DEFAULT);
+
+    /** Bounds on the scale-derived window, so a bad fit cannot request an absurd crop. */
+    private static final int MIN_WINDOW = 24;
+    private static final int MAX_WINDOW = CANON * 6;
 
     /** Offsets (px) probed when the lattice is still approximate. */
     public static final double[] COARSE_OFFSETS = {-6.0, -3.0, 0.0, 3.0, 6.0};

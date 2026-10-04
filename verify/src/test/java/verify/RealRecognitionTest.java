@@ -221,6 +221,37 @@ public class RealRecognitionTest {
         }
     }
 
+    /**
+     * The floating capture grabs the live screen at the device's resolution, which is not
+     * always 1080 wide. The templates are fixed 96 px cuts from the 1080 reference, so the
+     * crop window has to scale with the board; when it did not, a 1440-wide phone read zero
+     * pieces and the overlay said "未找到红帅" even though a 1080-wide game screenshot worked.
+     */
+    @Test
+    public void readsTheSamePositionAtTheScalesScreensUse() {
+        Mat original = loadFrame();
+        try {
+            for (int[] size : new int[][]{
+                    {720, 1574}, {1080, 2280}, {1080, 2340}, {1080, 2400},
+                    {1220, 2712}, {1440, 3200}}) {
+                Mat scaled = new Mat();
+                Imgproc.resize(original, scaled, new Size(size[0], size[1]));
+                BoardReading r;
+                try {
+                    r = rec().recognise(scaled, true, BoardGeometry.DEFAULT);
+                } finally {
+                    scaled.release();
+                }
+                assertIsStartPosition(r, size[0] + "x" + size[1]);
+                System.out.println(String.format(
+                        "%dx%d -> %d pieces, confidence %.3f",
+                        size[0], size[1], r.getPieceCount(), r.confidence));
+            }
+        } finally {
+            original.release();
+        }
+    }
+
     @BeforeClass
     public static void loadNativeLibrary() {
         Fixtures.loadNativeLibrary();
