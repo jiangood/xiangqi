@@ -29,8 +29,7 @@ import com.happy.xiangqi.engine.MoveAdvice;
  */
 public class OverlayController {
 
-    private static final long DISMISS_MS = 9000L;
-    /** Recognition details are longer than a move, so they stay up a little longer. */
+    /** Recognition details are long, so the card stays up for a while. */
     private static final long DETAIL_DISMISS_MS = 15000L;
 
     /** Left edge and width of the 识图 button inside the button window, in dp. */
@@ -55,6 +54,8 @@ public class OverlayController {
     private View button;
     private TextView status;
     private FrameLayout adviceLayer;
+    /** Last recommended move, kept so the caption can return to it between auto-advice passes. */
+    private String adviceText;
 
     private float downX;
     private float downY;
@@ -197,28 +198,33 @@ public class OverlayController {
         showBubble(text);
     }
 
-    /** Show the recommended move as text, anchored to the bottom of the phone. */
+    /**
+     * Show the recommended move in the caption under the floating button. The move is one line,
+     * and the standalone bottom card is gone: the caption is always visible and wrapping, so the
+     * move does not need a second window covering the game.
+     */
     public void showAdvice(Analysis analysis) {
-        handler.post(() -> {
-            ensureButton();
-            FrameLayout layer = ensureAdviceLayer();
-            if (layer == null) {
-                return;
-            }
-            layer.removeAllViews();
-            View card = makeAdviceCard(analysis);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT);
-            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            lp.bottomMargin = dp(BOTTOM_MARGIN_DP);
-            layer.addView(card, lp);
-            // auto-dismiss so the advice never sits on top of the game; a new tap restarts the
-            // countdown instead of stacking another pending dismissal (which would hide the
-            // newest card at the first tap's 9s mark)
-            handler.removeCallbacks(dismissAdvice);
-            handler.postDelayed(dismissAdvice, DISMISS_MS);
-        });
+        MoveAdvice best = analysis.best;
+        if (best == null || best.chinese == null || best.chinese.isEmpty()) {
+            adviceText = null;
+            showBubble("引擎没有给出走法");
+            return;
+        }
+        adviceText = "推荐：" + best.chinese;
+        showBubble(adviceText);
+    }
+
+    /**
+     * Caption for the auto-advice idle state. The last move is left up rather than replaced by a
+     * generic caption, so it stays readable while the loop keeps polling an unchanged board.
+     */
+    public void showAutoIdle() {
+        showBubble(adviceText != null ? adviceText : "自动支招中");
+    }
+
+    /** Drop the remembered move, e.g. when auto-advice is switched on for a fresh session. */
+    public void clearAdvice() {
+        adviceText = null;
     }
 
     /**
@@ -261,22 +267,6 @@ public class OverlayController {
         // advance face; CJK glyphs fall back to the system CJK face at one em each.
         detail.setTypeface(Typeface.MONOSPACE);
         box.addView(detail);
-
-        return box;
-    }
-
-    private View makeAdviceCard(Analysis a) {
-        MoveAdvice best = a.best;
-        LinearLayoutBox box = new LinearLayoutBox(context);
-        GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(14));
-        background.setColor(0xF0121212);
-        background.setStroke(dp(1), 0x40FFFFFF);
-        box.setBackground(background);
-        int pad = dp(18);
-        box.setPadding(pad, dp(12), pad, dp(12));
-
-        box.addView(text(best != null ? best.chinese : "—", 30f, Color.WHITE, true));
 
         return box;
     }

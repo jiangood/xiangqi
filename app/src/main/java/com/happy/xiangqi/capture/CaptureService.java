@@ -240,7 +240,9 @@ public class CaptureService extends Service {
             // Advise on the first frame after enabling, even if it matches the last position.
             lastAutoFen = null;
             if (overlay != null) {
-                overlay.showBubble("自动支招中");
+                // Drop a stale move from the previous session so the caption starts clean.
+                overlay.clearAdvice();
+                overlay.showAutoIdle();
             }
         } else if (!enabled && autoWasEnabled) {
             if (overlay != null) {
@@ -400,11 +402,8 @@ public class CaptureService extends Service {
             }
             return;
         }
-        if (overlay != null) {
-            // Auto mode shows the same two beats as a manual tap, prefixed so the loop reads as
-            // alive; it falls back to 自动支招中 before the tick ends, so the caption is only
-            // busy while a frame is actually being processed.
-            overlay.showBubble(auto ? "自动识别中…" : "识别中…");
+        if (overlay != null && !auto) {
+            overlay.showBubble("识别中…");
         }
         Bitmap bmp = grabOnce(reader);
         if (bmp == null) {
@@ -494,16 +493,16 @@ public class CaptureService extends Service {
         }
         Log.i(TAG, "advice " + best.chinese + " score=" + best.scoreText() + " depth=" + analysis.depth);
         if (overlay != null) {
+            // The move itself becomes the caption; showAdvice leaves it up.
             overlay.showAdvice(analysis);
-            // Clear the "思考中…" caption: advice is up, the button is ready for the next tap.
-            overlay.showBubble(auto ? "自动支招中" : "点击识别");
         }
     }
 
-    /** Put the button caption back to its auto-idle text after a transient state. */
+    /** Put the button caption back to its idle text after a transient state. */
     private void autoIdleBubble() {
         if (overlay != null) {
-            overlay.showBubble("自动支招中");
+            // Keeps the last recommended move on screen rather than a generic caption.
+            overlay.showAutoIdle();
         }
     }
 
