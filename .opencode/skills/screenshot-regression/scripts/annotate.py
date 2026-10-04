@@ -5,9 +5,10 @@ The skill has the agent read the position from the screenshot by eye and then
 just show a FEN and a text grid.  A text grid is awkward to line up against a
 9x10 screenshot: this script overlays the reading on the image itself -- a green
 lattice, a cyan dot on every point the agent called empty, and the Chinese glyph
-the agent read printed in yellow on every point it called a piece.  A wrong
-reading shows up immediately as a piece whose yellow character does not match
-the piece under it.
+the agent read printed on every point it called a piece: a red piece's glyph in
+red, a black piece's glyph in black (matching the app's own colours) at half the
+old size.  A wrong reading shows up immediately as a character that does not sit
+on the piece under it.
 
 The lattice defaults to the same screen fractions the app uses
 (``BoardGeometry.DEFAULT``); pass ``--origin-x``/``--step-y``/... to nudge it for
@@ -29,6 +30,20 @@ DEFAULT_ORIGIN_X = 70.5 / 1080.0
 DEFAULT_ORIGIN_Y = 657.87 / 2362.0
 DEFAULT_STEP_X = 117.29 / 1080.0
 DEFAULT_STEP_Y = 113.525 / 2362.0
+
+# A red piece's FEN letter is uppercase and a black piece's is lowercase, and
+# every side has its own characters, so the side is recoverable from the glyph.
+RED_GLYPHS = {GLYPH[c] for c in "KABNRCP"}
+# Draw the reading in the piece's own colour: red for red, black for black.
+# Each gets a contrasting outline so the character stays legible on a busy board.
+GLYPH_FILL = {
+    "red": (210, 30, 30, 255),
+    "black": (15, 15, 15, 255),
+}
+GLYPH_STROKE = {
+    "red": (0, 0, 0, 255),
+    "black": (255, 255, 255, 255),
+}
 
 # A CJK face that can draw every piece glyph; the first one present wins.
 FONT_CANDIDATES = [
@@ -96,10 +111,12 @@ def main(argv=None):
         y = oy + sy * r
         draw.line((ox, y, ox + sx * 8, y), fill=grid, width=line_w)
 
-    font = find_font(max(12, round(min(sx, sy) * 0.54)))
+    # Half the old glyph size: the character should sit inside the piece, not
+    # cover it, so piece and reading can be compared at a glance.
+    font_size = max(8, round(min(sx, sy) * 0.27))
+    font = find_font(font_size)
+    stroke_w = max(1, round(font_size * 0.05))
     dot = max(3, round(min(sx, sy) * 0.07))
-    glyph_fill = (255, 235, 0, 255)
-    glyph_stroke = (0, 0, 0, 255)
 
     pieces = 0
     for rank, row in enumerate(rows):
@@ -112,11 +129,13 @@ def main(argv=None):
                 draw.ellipse((x - dot, y - dot, x + dot, y + dot), fill=(0, 200, 255, 210))
             else:
                 pieces += 1
+                side = "red" if glyph in RED_GLYPHS else "black"
                 box = draw.textbbox((0, 0), glyph, font=font)
                 w = box[2] - box[0]
                 h = box[3] - box[1]
                 draw.text((x - w / 2 - box[0], y - h / 2 - box[1]), glyph,
-                          font=font, fill=glyph_fill, stroke_width=2, stroke_fill=glyph_stroke)
+                          font=font, fill=GLYPH_FILL[side],
+                          stroke_width=stroke_w, stroke_fill=GLYPH_STROKE[side])
 
     combined = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
 

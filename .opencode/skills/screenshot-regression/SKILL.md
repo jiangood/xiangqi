@@ -24,13 +24,16 @@ description: 从已连接的 Android 手机用 adb 截屏，Agent 看图识别�
 .\ .opencode\skills\screenshot-regression\scripts\capture.ps1 -List
 ```
 
-确认有 `device` 状态后截图（`-Name` 给个能当测试文件名的短名，建议 ASCII）：
+确认有 `device` 状态后，先用脚本算出这张图在 `val/` 里的数字序号，再拿它当文件名截图：
 
 ```powershell
-.\ .opencode\skills\screenshot-regression\scripts\capture.ps1 -Name "level7"
+$name = python .\.opencode\skills\screenshot-regression\scripts\next_name.py
+.\ .opencode\skills\screenshot-regression\scripts\capture.ps1 -Name $name
 ```
 
-脚本把 PNG 写到 `D:\ws\xiangqi\screenshot\level7.png`，并在最后一行打印绝对路径。常见变体：
+`$name` 是 `val/` 里下一个空闲序号：从 `1` 起（目录里旧的手写名不参与计数），补零位数随图片总数增长——几张用 `1`、`2`；几十张用 `01`、`02`；几百张用 `001`、`002`。**别手数，跑脚本。**
+
+脚本把 PNG 写到 `D:\ws\xiangqi\screenshot\<name>.png`，并在最后一行打印绝对路径。常见变体：
 
 - 设备没连上：`-Connect 192.168.1.23:5555`（无线调试），或 `-StartServer`。
 - 多台设备：`-Serial <serial>`。
@@ -94,13 +97,13 @@ description: 从已连接的 Android 手机用 adb 截屏，Agent 看图识别�
 
 ### 在原图上标注（给用户看）
 
-光给文字盘面对不上号。用 `annotate.py` 把读出的盘面**画回原图**：绿色格线、空点画青色小圆、棋子画成黄色汉字（就是 `BoardRenderer.glyph` 那张表）。读错的格子会一眼看出来——黄色字和底下的棋子对不上。
+光给文字盘面对不上号。用 `annotate.py` 把读出的盘面**画回原图**：绿色格线、空点画青色小圆、棋子画成汉字——**红方棋子用红字，黑方棋子用黑字**（就是 `BoardRenderer.glyph` 那张表，字号是原来的一半）。读错的格子会一眼看出来——汉字和底下的棋子对不上。
 
 ```powershell
 python .\.opencode\skills\screenshot-regression\scripts\annotate.py `
-  --image .\screenshot\level7.png `
+  --image ".\screenshot\$name.png" `
   --board "4r4/3k1P3/9/9/9/9/9/9/9/5K3" `
-  --out .\screenshot\level7_annotated.png
+  --out ".\screenshot\${name}_annotated.png"
 ```
 
 - 盘线默认用 App 的 `BoardGeometry.DEFAULT` 屏幕比例。真机图对不上时，用 `--origin-x/--origin-y/--step-x/--step-y` 微调（值都是屏幕比例，不是像素）。
@@ -112,17 +115,17 @@ python .\.opencode\skills\screenshot-regression\scripts\annotate.py `
 用 `question` 工具把上面的盘面摆出来，问识别是否正确。选项：**正确** / **有误（指出哪一格）** / **重新截屏**。同时用 `browser.preview` 把 `*_annotated.png` 展示给用户对照。
 
 - 有误：按用户说的改，重新展示，再确认。局部错误就局部改，别整盘重读。
-- 重新截屏：回第 1 步，换个 `-Name`（或先让画面稳定），再来。
+- 重新截屏：回第 1 步，重算序号再截（这张图还没进 `val/`，脚本会给出同一个号；先把画面稳定下来）。
 - **只有用户明确说「正确」才进入下一步。**
 
 ## 4. 移入测试目录并写侧车
 
 测试目录是 **`app/src/test/resources/val/`**（以 `app/src/test/java/verify/Fixtures.java` 的 `valDir()` 为准，别硬编码成别的名字）。
 
-移动图片（保持 `.png`）：
+移动图片（保持 `.png`，文件名就是第 1 步算出的序号）：
 
 ```powershell
-Move-Item .\screenshot\level7.png .\app\src\test\resources\val\level7.png
+Move-Item ".\screenshot\$name.png" ".\app\src\test\resources\val\$name.png"
 ```
 
 > 为什么默认 `.png`：`Fixtures.references()` 批量扫描只收 `val/*.jpg`，而 `OpeningsAndEndgamesTest` 断言**整目录恰好只有一张图读成开局**。新图若存成 `.jpg` 且是开局，会直接把这个断言打挂。`ReferenceSidecarTest` 对 `.png`/`.jpg` 都收，所以 `.png` 已经够了。只有明确想让这张图进批量断言时才用 `.jpg`。
@@ -132,7 +135,7 @@ Move-Item .\screenshot\level7.png .\app\src\test\resources\val\level7.png
 ```powershell
 python .\.opencode\skills\screenshot-regression\scripts\write_sidecar.py `
   --board "4r4/3k1P3/9/9/9/9/9/9/9/5K3" `
-  --out .\app\src\test\resources\val\level7.txt
+  --out ".\app\src\test\resources\val\$name.txt"
 ```
 
 - 每人一局、无法从静态图判断轮到谁，`--side` 默认 `w`；`ReferenceSidecarTest` 只用第 1 段的盘面部分，所以这不影响判定。
@@ -170,6 +173,7 @@ python .\.opencode\skills\screenshot-regression\scripts\write_sidecar.py `
 ## 附：文件速查
 
 - 截图脚本：`.opencode/skills/screenshot-regression/scripts/capture.ps1`（`-List` / `-Name` / `-Serial` / `-Connect` / `-OutDir` / `-StartServer`）
+- 序号脚本：`.opencode/skills/screenshot-regression/scripts/next_name.py`（算出 `val/` 里下一个数字序号，按图片总数补零）
 - 侧车脚本：`.opencode/skills/screenshot-regression/scripts/write_sidecar.py`（`--board` / `--out` / `--side` / `--force`）
 - 标注脚本：`.opencode/skills/screenshot-regression/scripts/annotate.py`（`--image` / `--board` / `--out` / `--flipped` / `--origin-*` / `--step-*`）
 - 测试目录：`app/src/test/resources/val/`
