@@ -1,0 +1,404 @@
+package com.happy.xiangqi.ui;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.View;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.exifinterface.media.ExifInterface;
+
+import com.happy.xiangqi.capture.BmpMat;
+import com.happy.xiangqi.core.Advisor;
+import com.happy.xiangqi.engine.Analysis;
+import com.happy.xiangqi.engine.MoveAdvice;
+import com.happy.xiangqi.engine.PikafishEngine;
+import com.happy.xiangqi.vision.AndroidTemplateSource;
+import com.happy.xiangqi.vision.BoardGeometry;
+import com.happy.xiangqi.vision.BoardReading;
+import com.happy.xiangqi.vision.BoardRenderer;
+import com.happy.xiangqi.vision.BoardRecogniser;
+import com.happy.xiangqi.vision.BoardValidator;
+
+import org.opencv.core.Mat;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Analyses a screenshot that is handed to the app, either shared from the game through the
+ * system share sheet or picked from the gallery.
+ *
+ * <p>This is the path to use when the floating button is not wanted: share a screenshot of the
+ * position and get the recommendation on a full screen, with the board drawn back at you so
+ * the reading can be checked.
+ */
+public class ShotActivity extends AppCompatActivity {
+
+    private ImageView image;
+    private TextView status;
+    private TextView advice;
+    private Button flipButton;
+    private TextView progress;
+
+    private Bitmap source;
+    private BoardReading reading;
+    private Analysis analysis;
+    private BoardRecogniser recogniser;
+    private PikafishEngine engine;
+    private volatile boolean busy = false;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        buildUi();
+
+        Uri uri = incomingUri(getIntent());
+        if (uri == null) {
+            status.setText("没有收到图片");
+            return;
+        }
+        Bitmap bmp = null;
+        try {
+            bmp = load(uri);
+        } catch (Exception ignored) {
+        }
+        if (bmp == null) {
+            status.setText("无法读取图片");
+            return;
+        }
+        source = bmp;
+        image.setImageBitmap(bmp);
+        run();
+    }
+
+    /** Handles both a single shared image and a multi-select share. */
+    @SuppressWarnings("deprecation")
+    private Uri incomingUri(Intent intent) {
+        String action = intent.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            if (intent.getType() != null && intent.getType().startsWith("image/")) {
+                Uri legacy = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (legacy != null) {
+                    return legacy;
+                }
+            }
+            return intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        }
+        if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            return list != null && !list.isEmpty() ? list.get(0) : null;
+        }
+        return null;
+    }
+
+    private Bitmap load(Uri uri) throws IOException {
+        byte[] bytes;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) {
+                throw new IOException("empty stream");
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            bytes = out.toByteArray();
+        }
+        Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        if (bmp == null) {
+            throw new IOException("not an image");
+        }
+        // Gallery images can carry a rotation tag; screenshots normally do not, but a
+        // sideways board would look like a recognition failure.
+        float degrees = 0f;
+        try (InputStream stream = getContentResolver().openInputStream(uri)) {
+            if (stream != null) {
+                int orientation = new ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                if (orientation == ExifInterface.ORIENTATION_ROTATE_90) {
+                    degrees = 90f;
+                } else if (orientation == ExifInterface.ORIENTATION_ROTATE_180) {
+                    degrees = 180f;
+                } else if (orientation == ExifInterface.ORIENTATION_ROTATE_270) {
+                    degrees = 270f;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (degrees != 0f) {
+            Matrix matrix = new Matrix();
+            matrix.postRotate(degrees);
+            Bitmap rotated = Bitmap.createBitmap(
+                    bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), matrix, true);
+            if (rotated != bmp) {
+                bmp.recycle();
+            }
+            bmp = rotated;
+        }
+        return bmp;
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xFF141414);
+        root.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+        status = new TextView(this);
+        status.setTextColor(0xFF9E9E9E);
+        status.setTextSize(13f);
+        root.addView(status);
+
+        image = new ImageView(this);
+        image.setAdjustViewBounds(true);
+        root.addView(image, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        progress = new TextView(this);
+        progress.setTextColor(0xFF9E9E9E);
+        progress.setTextSize(12f);
+        progress.setVisibility(View.GONE);
+        root.addView(progress);
+
+        TextView adviceView = new TextView(this);
+        adviceView.setTextColor(0xFFFFFFFF);
+        adviceView.setTextSize(16f);
+        advice = adviceView;
+        ScrollView adviceScroll = new ScrollView(this);
+        adviceScroll.addView(adviceView);
+        root.addView(adviceScroll, new LinearLayout.LayoutParams(-1, dp(120)));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        flipButton = new Button(this);
+        flipButton.setText("翻转棋盘重读");
+        row.addView(flipButton, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button pickButton = new Button(this);
+        pickButton.setText("换一张");
+        row.addView(pickButton, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(row);
+
+        setContentView(root);
+
+        flipButton.setOnClickListener(v -> {
+            Advisor.getSettings().setRedAtBottom(!Advisor.getSettings().isRedAtBottom());
+            run();
+        });
+        pickButton.setOnClickListener(v -> pickLauncher.launch("image/*"));
+    }
+
+    private final ActivityResultLauncher<String> pickLauncher = registerForActivityResult(
+            new ActivityResultContracts.GetContent(),
+            uri -> {
+                if (uri == null) {
+                    return;
+                }
+                Bitmap bmp = null;
+                try {
+                    bmp = load(uri);
+                } catch (Exception ignored) {
+                }
+                if (bmp == null) {
+                    toast("无法读取图片");
+                    return;
+                }
+                if (source != null) {
+                    source.recycle();
+                }
+                source = bmp;
+                image.setImageBitmap(bmp);
+                run();
+            });
+
+    /** Recognise, validate, then search. Re-entrant: a run still in flight is left to finish. */
+    private void run() {
+        final Bitmap bmp = source;
+        if (bmp == null) {
+            return;
+        }
+        if (busy) {
+            return;
+        }
+        busy = true;
+        runOnUiThread(() -> {
+            flipButton.setEnabled(false);
+            status.setText("识别中…");
+            progress.setVisibility(View.VISIBLE);
+        });
+        executor.execute(() -> {
+            long t0 = System.currentTimeMillis();
+            try {
+                BoardRecogniser rec = recogniser;
+                if (rec == null) {
+                    rec = new BoardRecogniser(new AndroidTemplateSource(this));
+                    recogniser = rec;
+                }
+                BoardGeometry geometry = Advisor.getSettings().geometry();
+
+                BoardReading read;
+                Mat mat = BmpMat.toMat(bmp);
+                try {
+                    read = BoardValidator.oriented(rec.recognise(
+                            mat, true, geometry, !Advisor.getSettings().isRedAtBottom()));
+                } finally {
+                    mat.release();
+                }
+
+                List<String> problems = BoardValidator.validate(read);
+                if (!problems.isEmpty()) {
+                    show(read, null, join(problems, "；"), System.currentTimeMillis() - t0);
+                    return;
+                }
+
+                PikafishEngine eng = engine;
+                if (eng == null) {
+                    eng = new PikafishEngine(this);
+                    engine = eng;
+                }
+                eng.start();
+                Analysis result = eng.analyse(read.toFen(), Advisor.getSettings().getThinkTimeMs());
+                analysis = result;
+                Advisor.publishReading(read);
+                Advisor.publishAnalysis(result);
+                show(read, result, null, System.currentTimeMillis() - t0);
+            } catch (Throwable t) {
+                // Recognition and the engine both run off the UI thread, and a failure there
+                // used to take the whole process down with it, which reads as the app simply
+                // quitting on a screenshot. Report it on the page instead.
+                String message = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                runOnUiThread(() -> {
+                    status.setText("分析失败");
+                    progress.setVisibility(View.GONE);
+                    advice.setText("分析失败：" + message);
+                });
+            } finally {
+                busy = false;
+                runOnUiThread(() -> flipButton.setEnabled(true));
+            }
+        });
+    }
+
+    private static String join(List<String> parts, String sep) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) {
+                sb.append(sep);
+            }
+            sb.append(parts.get(i));
+        }
+        return sb.toString();
+    }
+
+    private void show(BoardReading read, Analysis analysis, String problems, long ms) {
+        reading = read;
+        MoveAdvice best = analysis != null ? analysis.best : null;
+        int move = best != null ? best.move : -1;
+        Bitmap src = source;
+        Bitmap annotated = null;
+        try {
+            if (src != null) {
+                annotated = BoardRenderer.annotate(src, read, move);
+            }
+        } catch (Exception ignored) {
+        }
+        final Bitmap toShow = annotated != null ? annotated : src;
+
+        StringBuilder st = new StringBuilder();
+        st.append("棋子 ").append(read.getPieceCount());
+        st.append("   置信 ").append(String.format("%.2f", read.confidence));
+        st.append("   ").append(ms).append(" ms");
+        if (!Advisor.getSettings().isRedAtBottom()) {
+            st.append("   （红方在上）");
+        }
+        final String statusText = st.toString();
+
+        final String adviceText;
+        if (problems != null) {
+            adviceText = "识别可能有问题，已停止分析：\n" + problems;
+        } else if (analysis == null || best == null) {
+            adviceText = "引擎没有给出走法";
+        } else {
+            StringBuilder ab = new StringBuilder();
+            ab.append("推荐  ").append(best.chinese).append('\n');
+            ab.append("评分  ").append(best.scoreText());
+            ab.append("    深度 ").append(analysis.depth);
+            ab.append("    ").append(analysis.elapsedMs).append("ms\n");
+            ab.append("引擎  ").append(analysis.engineName).append('\n');
+            if (!analysis.alternatives.isEmpty()) {
+                int count = Math.min(3, analysis.alternatives.size());
+                ab.append("备选  ");
+                for (int i = 0; i < count; i++) {
+                    if (i > 0) {
+                        ab.append("   ");
+                    }
+                    MoveAdvice alt = analysis.alternatives.get(i);
+                    ab.append(alt.chinese).append(" (").append(alt.scoreText()).append(")");
+                }
+            }
+            adviceText = ab.toString();
+        }
+
+        runOnUiThread(() -> {
+            image.setImageBitmap(toShow);
+            status.setText(statusText);
+            progress.setVisibility(View.GONE);
+            advice.setText(adviceText);
+        });
+    }
+
+    private void toast(String m) {
+        Toast.makeText(this, m, Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    protected void onDestroy() {
+        executor.shutdownNow();
+        if (engine != null) {
+            try {
+                engine.close();
+            } catch (Exception ignored) {
+            }
+        }
+        engine = null;
+        if (source != null) {
+            source.recycle();
+        }
+        source = null;
+        super.onDestroy();
+    }
+
+    public static Intent intentFor(Context context, Uri uri) {
+        Intent intent = new Intent(context, ShotActivity.class);
+        intent.setAction(Intent.ACTION_SEND);
+        intent.setType(context.getContentResolver().getType(uri));
+        if (intent.getType() == null) {
+            intent.setType("image/*");
+        }
+        intent.putExtra(Intent.EXTRA_STREAM, uri);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return intent;
+    }
+}

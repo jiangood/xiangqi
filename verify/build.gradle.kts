@@ -1,5 +1,5 @@
 plugins {
-    kotlin("jvm")
+    java
 }
 
 dependencies {
@@ -10,22 +10,27 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-sourceSets {
-    main {
-        java.srcDirs("src/main/kotlin")
-    }
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
 }
 
-kotlin {
-    sourceSets["main"].kotlin.apply {
-        // Reuse the app's real sources rather than a copy, so a regression in the app is
-        // caught here. The Android-specific pieces in that package are excluded; this module
-        // has no Android SDK, so anything touching Bitmap/Canvas/Context cannot compile.
-        srcDir("../app/src/main/java/com/happy/xiangqi/vision")
-        srcDir("../app/src/main/java/com/happy/xiangqi/engine")
-        exclude("**/AndroidTemplateSource.kt")
-        exclude("**/BoardRenderer.kt")
-        exclude("**/PikafishEngine.kt")
+sourceSets {
+    main {
+        java {
+            // Reuse the app's real sources rather than a copy, so a regression in the app is
+            // caught here. The Android-specific pieces in those packages are excluded; this
+            // module has no Android SDK, so anything touching Bitmap/Canvas/Context cannot
+            // compile.
+            srcDirs(
+                "src/main/java",
+                "../app/src/main/java/com/happy/xiangqi/vision",
+                "../app/src/main/java/com/happy/xiangqi/engine"
+            )
+            exclude("**/AndroidTemplateSource.java")
+            exclude("**/BoardRenderer.java")
+            exclude("**/PikafishEngine.java")
+        }
     }
 }
 

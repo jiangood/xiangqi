@@ -143,6 +143,8 @@ git push origin v1.0.1
 
 ## 开发者
 
+源码全部为 Java：`app/src/main/java`、`app/src/test/java`，`:verify` 的测试在 `verify/src/test/java`（该模块用 `java` 插件，直接复用 app 的 `vision` / `engine` 源码目录）。
+
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest   # 61 个 JVM 单元测试
 .\gradlew.bat :verify:test             # 真实识别验证 + 生成叠加图
