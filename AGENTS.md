@@ -4,6 +4,13 @@ Android app that reads a Xiangqi board out of a screenshot and asks the bundled 
 for the best move. Java only (ported off Kotlin; a few comments still say "Kotlin"). `README.md`
 is the deep, mostly-Chinese reference — this file is the short version an agent needs.
 
+## Working conventions
+
+- **Do not use git worktrees.** Work only in the primary checkout of this repo. Do not create a
+  new `git worktree` and do not let a session run inside one. Parallel worktrees produce divergent
+  copies of the same branch and cause merge/conflict churn; the user wants a single working copy.
+- If a session starts inside a worktree, move it to the primary checkout first.
+
 ## Commands
 
 Run from the repo root with the Gradle wrapper.
