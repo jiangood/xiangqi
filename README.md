@@ -11,43 +11,37 @@
 仓库自带 Gradle wrapper，直接用它打包（首次会下载 Gradle 发行包）：
 
 ```powershell
-.\gradlew.bat :app:assembleRelease
+.\gradlew.bat :app:assembleDebug
 ```
 
 也可以指定安装到已连接的设备：
 
 ```powershell
-.\gradlew.bat :app:installRelease
+.\gradlew.bat :app:installDebug
 ```
 
-只出 arm64-v8a 一个包（`ndk.abiFilters`），文件名带版本号，输出在 `app\build\outputs\apk\release\`：
+只出 arm64-v8a 一个包（`ndk.abiFilters`），文件名带版本号，输出在 `app\build\outputs\apk\debug\`：
 
 | APK | 大小 |
 |---|---|
-| `xiangqi-<版本>-release.apk` | ~80 MB |
+| `xiangqi-<版本>-debug.apk` | ~68 MB |
 
 以前还出 x86_64 和 universal 两个包，但那是 58 MB 的下载量给没人用的架构，已去掉。APK 里只有 `arm64-v8a` 的 native 库（OpenCV、Pikafish）加 50 MB 的 NNUE 网络。
 
-签名用仓库里的 `release.jks`（口令 `xiangqi2026`，别名 `xiangqi`）。v1 + v2 + v3 签名，minSdk 24（Android 7.0）起都能装。
-
-调试包在 `app\build\outputs\apk\debug\xiangqi-<版本>-debug.apk`。
+这个 App 只有一个人用，日常装的就是 debug 包，用本机调试签名（`~/.android/debug.keystore`），不涉及 `release.jks`；debuggable 打开，方便接 `logcat` 和调试器。换机器后若签名不一致，先卸载旧包再装。
 
 传到手机点击安装（需要允许「安装未知来源应用」）。
 
-## 发布
+## 构建与 CI
 
-打一个 `v*` 标签推上去，GitHub Actions 会跑测试、打 release 包、并把 APK 挂到对应的 Release 上：
+`.github/workflows/ci.yml` 在每次 push 到 main、每个 PR 以及手动触发时跑：
 
-```powershell
-git tag -a v1.0.1 -m "v1.0.1"
-git push origin v1.0.1
-```
+1. `:app:testDebugUnitTest :verify:test`——测试是硬门槛，识别代码退化当天就能发现；
+2. `:app:assembleDebug` 构建 debug 包，并作为工作流产物 `xiangqi-debug-apk` 上传，在 Actions 页面直接下载。
 
-流程定义在 `.github/workflows/release.yml`，用 `workflow_dispatch` 可以对着一个已存在的标签重跑（runner 中途挂掉时用得上）。测试是发布的前置条件——一个把棋盘读错的包，不如不发。
+不再有签名的 release 包，也没有 tag 触发的发布流程：只有一个人用，装 debug 就够。
 
-版本号在 `app/build.gradle.kts` 的 `versionCode` / `versionName`，发新版记得先改再打标签。
-
-> 签名密钥 `release.jks` 和口令就在本仓库里，所以任何人都能签出冒充这个 App 的安装包。装之前请确认来源。
+版本号在 `app/build.gradle.kts` 的 `versionCode` / `versionName`，改了以后 debug 包名会跟着变。
 
 
 ## 三种用法
@@ -64,7 +58,7 @@ git push origin v1.0.1
 
 **3. 悬浮按钮实时支招**
 
-主界面点「启动捕获并开始支招」→ 允许录屏和悬浮窗权限 → 对局中点悬浮按钮取建议，走法以文字卡片显示（推荐走法 + 评分/深度，可带几个备选）。适合连续对弈时用。
+主界面点「启动捕获并开始支招」→ 允许录屏和悬浮窗权限 → 对局中点悬浮按钮取建议，走法以文字卡片显示（推荐走法 + 评分/深度）。适合连续对弈时用。
 
 ## 首次使用：先校准
 
@@ -85,7 +79,7 @@ git push origin v1.0.1
 
 车、马、炮、兵不受任何限制，能走到对方底线，所以它们出现在对方后三路是正常走法，**不能**拿来判断朝向。
 
-两种读法都合法（比如只剩双方将帅）、或都不合法（识别本身出错）时不猜，保持原样并提示校准。「棋盘红方在下」开关这时作为兜底默认值——正常情况下不用碰。分享/选图界面也保留了「翻转棋盘重读」按钮，可以手动重来。
+两种读法都合法（比如只剩双方将帅）、或都不合法（识别本身出错）时不猜，保持原样并提示校准。没有手动切换朝向的开关，识别结果不理想时重新截图或校准。
 
 ## 识别可靠性
 

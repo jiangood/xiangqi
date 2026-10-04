@@ -18,9 +18,7 @@ import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -51,7 +49,8 @@ public class PikafishEngine {
     public static final String NET_SHA256 =
             "7d13d73569a9b571ba0eb20cf1596247bc2a42738967e61afef6482b231e900e";
 
-    public static final int MULTI_PV = 4;
+    /** Fixed per-move search budget. The home screen no longer exposes this. */
+    public static final long THINK_TIME_MS = 1200L;
 
     private static final Pattern RE_UCI = Pattern.compile("^[a-i][0-9][a-i][0-9]$");
 
@@ -124,7 +123,6 @@ public class PikafishEngine {
 
             command("setoption name Threads value " + threads);
             command("setoption name Hash value " + hashMb);
-            command("setoption name MultiPV value " + MULTI_PV);
             command("isready");
             while (true) {
                 String line = reader.readLine();
@@ -271,10 +269,9 @@ public class PikafishEngine {
         }
         command(go.toString());
 
-        LinkedHashMap<Integer, MoveAdvice> byPv = new LinkedHashMap<>();
+        MoveAdvice pvBest = null;
         String bestMove = null;
         String ponder = null;
-        int depth = 0;
         long nodes = 0L;
         int bestDepth = 0;
 
@@ -291,26 +288,23 @@ public class PikafishEngine {
             if (line.startsWith("info ")) {
                 Integer d = parseInt(line, "depth");
                 if (d != null && d > 0) {
-                    depth = Math.max(depth, d);
                     bestDepth = Math.max(bestDepth, d);
                 }
                 Long n = parseLong(line, "nodes");
                 if (n != null) {
                     nodes = n;
                 }
-                Integer mp = parseInt(line, "multipv");
-                int multipv = mp != null ? mp : 1;
                 int[] score = parseScore(line);
                 List<String> pv = parsePv(line);
                 if (!pv.isEmpty()) {
-                    byPv.put(multipv, new MoveAdvice(
+                    pvBest = new MoveAdvice(
                             0,
                             pv.get(0),
                             "",
                             score != null ? score[0] : null,
                             score != null ? score[1] : null,
                             pv
-                    ));
+                    );
                 }
             } else if (line.startsWith("bestmove")) {
                 String[] parts = line.split(" ");
@@ -322,70 +316,37 @@ public class PikafishEngine {
 
         Position pos = new Position();
         pos.setFen(fen);
-        List<MoveAdvice> list = new ArrayList<>();
-        List<Map.Entry<Integer, MoveAdvice>> entries = new ArrayList<>(byPv.entrySet());
-        entries.sort((a, b) -> Integer.compare(a.getKey(), b.getKey()));
-        for (Map.Entry<Integer, MoveAdvice> e : entries) {
-            MoveAdvice value = e.getValue();
-            Integer mv = uciToMove(value.uci, pos);
-            if (mv == null) {
-                continue;
+        MoveAdvice best = null;
+        if (pvBest != null) {
+            Integer mv = uciToMove(pvBest.uci, pos);
+            if (mv != null) {
+                best = new MoveAdvice(mv, pvBest.uci, Notation.toChinese(pos, mv),
+                        pvBest.scoreCp, pvBest.mateIn, pvBest.pv, null);
             }
-            list.add(new MoveAdvice(
-                    mv,
-                    value.uci,
-                    Notation.toChinese(pos, mv),
-                    value.scoreCp,
-                    value.mateIn,
-                    value.pv,
-                    null
-            ));
         }
-        if (bestMove != null && !containsUci(list, bestMove)) {
+        // The bestmove line is authoritative when it disagrees with the last info line
+        // (the search can be cut off before that pv is complete).
+        if (bestMove != null && (best == null || !bestMove.equals(best.uci))) {
             Integer mv = uciToMove(bestMove, pos);
             if (mv != null) {
-                list.add(0, new MoveAdvice(
-                        mv,
-                        bestMove,
-                        Notation.toChinese(pos, mv),
-                        null,
-                        null,
-                        Collections.singletonList(bestMove),
-                        ponder
-                ));
+                best = new MoveAdvice(mv, bestMove, Notation.toChinese(pos, mv),
+                        null, null, Collections.singletonList(bestMove), ponder);
             }
         }
-        MoveAdvice best = list.isEmpty() ? null : list.get(0);
-        MoveAdvice bestWithPonder = best == null ? null : new MoveAdvice(
-                best.move,
-                best.uci,
-                best.chinese,
-                best.scoreCp,
-                best.mateIn,
-                best.pv,
-                ponder != null && !ponder.trim().isEmpty() && !"(none)".equals(ponder) ? ponder : null
-        );
-        List<MoveAdvice> alternatives = list.size() > 1
-                ? new ArrayList<>(list.subList(1, list.size()))
-                : Collections.<MoveAdvice>emptyList();
+        if (best != null) {
+            String p = ponder != null && !ponder.trim().isEmpty() && !"(none)".equals(ponder)
+                    ? ponder : null;
+            best = new MoveAdvice(best.move, best.uci, best.chinese, best.scoreCp, best.mateIn,
+                    best.pv, p);
+        }
         return new Analysis(
                 fen,
-                bestWithPonder,
-                alternatives,
+                best,
                 bestDepth,
                 nodes,
                 engineId,
                 System.currentTimeMillis() - t0
         );
-    }
-
-    private static boolean containsUci(List<MoveAdvice> list, String uci) {
-        for (MoveAdvice advice : list) {
-            if (advice.uci != null && advice.uci.equals(uci)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Read and discard pending output so the next command starts from a clean state. */

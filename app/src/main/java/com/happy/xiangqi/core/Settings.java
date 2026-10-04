@@ -13,28 +13,6 @@ public class Settings {
         this.sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE);
     }
 
-    /** Analysis budget per tap, in milliseconds. */
-    public int getThinkTimeMs() {
-        return sp.getInt("think_ms", 1200);
-    }
-
-    public void setThinkTimeMs(int v) {
-        sp.edit().putInt("think_ms", Math.max(300, Math.min(10000, v))).apply();
-    }
-
-    /**
-     * Whether red's back rank is at the bottom of the capture. Games played with the board
-     * the other way round (for example when the app rotates the position) have to be read
-     * with this off, otherwise the FEN comes out as the position mirrored top to bottom.
-     */
-    public boolean isRedAtBottom() {
-        return sp.getBoolean("red_bottom", true);
-    }
-
-    public void setRedAtBottom(boolean v) {
-        sp.edit().putBoolean("red_bottom", v).apply();
-    }
-
     /** Keep the floating button on screen. */
     public boolean isFloatingButton() {
         return sp.getBoolean("floating", true);
@@ -42,14 +20,6 @@ public class Settings {
 
     public void setFloatingButton(boolean v) {
         sp.edit().putBoolean("floating", v).apply();
-    }
-
-    public boolean isShowAlternatives() {
-        return sp.getBoolean("alternatives", true);
-    }
-
-    public void setShowAlternatives(boolean v) {
-        sp.edit().putBoolean("alternatives", v).apply();
     }
 
     /** Keep analysing every time a screenshot is taken, or only when tapped. */

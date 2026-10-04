@@ -54,34 +54,6 @@
             android:layout_marginTop="4dp"
             android:text="授予悬浮窗权限" />
 
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/switchRedBottom"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="棋盘红方在下（关闭=红方在上）"
-            android:textColor="#FFFFFF" />
-
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/switchAlt"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="显示备选走法"
-            android:textColor="#FFFFFF" />
-
-        <TextView
-            android:id="@+id/textThink"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:textColor="#FFFFFF" />
-
-        <SeekBar
-            android:id="@+id/seekThink"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:max="97" />
-
         <TextView
             android:id="@+id/textStatus"
             android:layout_width="match_parent"

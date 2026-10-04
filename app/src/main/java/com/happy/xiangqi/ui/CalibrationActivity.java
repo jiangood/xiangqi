@@ -285,7 +285,7 @@ public class CalibrationActivity extends AppCompatActivity {
                 Mat mat = BmpMat.toMat(bmp);
                 try {
                     result = BoardValidator.oriented(recogniserRef.recognise(
-                            mat, true, geometry, !Advisor.getSettings().isRedAtBottom()));
+                            mat, true, geometry, false));
                 } finally {
                     mat.release();
                 }
@@ -381,7 +381,7 @@ public class CalibrationActivity extends AppCompatActivity {
             try {
                 eng = new PikafishEngine(this);
                 eng.start();
-                Analysis a = eng.analyse(fen, Advisor.getSettings().getThinkTimeMs());
+                Analysis a = eng.analyse(fen, PikafishEngine.THINK_TIME_MS);
                 MoveAdvice best = a.best;
                 StringBuilder sb = new StringBuilder();
                 sb.append("引擎 ").append(a.engineName).append('\n');
@@ -391,17 +391,6 @@ public class CalibrationActivity extends AppCompatActivity {
                 sb.append("   深度 ").append(a.depth);
                 sb.append("   ").append(a.nodes).append(" 节点");
                 sb.append("   ").append(a.elapsedMs).append("ms\n");
-                if (!a.alternatives.isEmpty()) {
-                    int count = Math.min(3, a.alternatives.size());
-                    sb.append("备选 ");
-                    for (int i = 0; i < count; i++) {
-                        if (i > 0) {
-                            sb.append("   ");
-                        }
-                        MoveAdvice alt = a.alternatives.get(i);
-                        sb.append(alt.chinese).append("(").append(alt.scoreText()).append(")");
-                    }
-                }
                 text = sb.toString();
             } catch (Throwable t) {
                 String message = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();

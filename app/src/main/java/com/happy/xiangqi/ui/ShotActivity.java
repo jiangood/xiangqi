@@ -55,7 +55,6 @@ public class ShotActivity extends AppCompatActivity {
     private ImageView image;
     private TextView status;
     private TextView advice;
-    private Button flipButton;
     private TextView progress;
 
     private Bitmap source;
@@ -193,9 +192,6 @@ public class ShotActivity extends AppCompatActivity {
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        flipButton = new Button(this);
-        flipButton.setText("翻转棋盘重读");
-        row.addView(flipButton, new LinearLayout.LayoutParams(0, -2, 1f));
         Button pickButton = new Button(this);
         pickButton.setText("换一张");
         row.addView(pickButton, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -203,10 +199,6 @@ public class ShotActivity extends AppCompatActivity {
 
         setContentView(root);
 
-        flipButton.setOnClickListener(v -> {
-            Advisor.getSettings().setRedAtBottom(!Advisor.getSettings().isRedAtBottom());
-            run();
-        });
         pickButton.setOnClickListener(v -> pickLauncher.launch("image/*"));
     }
 
@@ -244,7 +236,6 @@ public class ShotActivity extends AppCompatActivity {
         }
         busy = true;
         runOnUiThread(() -> {
-            flipButton.setEnabled(false);
             status.setText("识别中…");
             progress.setVisibility(View.VISIBLE);
         });
@@ -262,7 +253,7 @@ public class ShotActivity extends AppCompatActivity {
                 Mat mat = BmpMat.toMat(bmp);
                 try {
                     read = BoardValidator.oriented(rec.recognise(
-                            mat, true, geometry, !Advisor.getSettings().isRedAtBottom()));
+                            mat, true, geometry, false));
                 } finally {
                     mat.release();
                 }
@@ -279,7 +270,7 @@ public class ShotActivity extends AppCompatActivity {
                     engine = eng;
                 }
                 eng.start();
-                Analysis result = eng.analyse(read.toFen(), Advisor.getSettings().getThinkTimeMs());
+                Analysis result = eng.analyse(read.toFen(), PikafishEngine.THINK_TIME_MS);
                 analysis = result;
                 Advisor.publishReading(read);
                 Advisor.publishAnalysis(result);
@@ -296,7 +287,6 @@ public class ShotActivity extends AppCompatActivity {
                 });
             } finally {
                 busy = false;
-                runOnUiThread(() -> flipButton.setEnabled(true));
             }
         });
     }
@@ -330,9 +320,6 @@ public class ShotActivity extends AppCompatActivity {
         st.append("棋子 ").append(read.getPieceCount());
         st.append("   置信 ").append(String.format("%.2f", read.confidence));
         st.append("   ").append(ms).append(" ms");
-        if (!Advisor.getSettings().isRedAtBottom()) {
-            st.append("   （红方在上）");
-        }
         final String statusText = st.toString();
 
         final String adviceText;
@@ -347,17 +334,6 @@ public class ShotActivity extends AppCompatActivity {
             ab.append("    深度 ").append(analysis.depth);
             ab.append("    ").append(analysis.elapsedMs).append("ms\n");
             ab.append("引擎  ").append(analysis.engineName).append('\n');
-            if (!analysis.alternatives.isEmpty()) {
-                int count = Math.min(3, analysis.alternatives.size());
-                ab.append("备选  ");
-                for (int i = 0; i < count; i++) {
-                    if (i > 0) {
-                        ab.append("   ");
-                    }
-                    MoveAdvice alt = analysis.alternatives.get(i);
-                    ab.append(alt.chinese).append(" (").append(alt.scoreText()).append(")");
-                }
-            }
             adviceText = ab.toString();
         }
 

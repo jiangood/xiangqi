@@ -15,7 +15,6 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 
@@ -192,18 +191,6 @@ public class OverlayController {
         meta.append("   ").append(a.elapsedMs).append("ms");
         box.addView(text(meta.toString(), 12f, 0xFF9E9E9E, false));
 
-        if (Advisor.getSettings().isShowAlternatives() && !a.alternatives.isEmpty()) {
-            int count = Math.min(3, a.alternatives.size());
-            StringBuilder alt = new StringBuilder();
-            for (int i = 0; i < count; i++) {
-                if (i > 0) {
-                    alt.append("   ");
-                }
-                MoveAdvice advice = a.alternatives.get(i);
-                alt.append(advice.chinese).append("(").append(advice.scoreText()).append(")");
-            }
-            box.addView(text("备选  " + alt, 12f, 0xFFBDBDBD, false));
-        }
         return box;
     }
 

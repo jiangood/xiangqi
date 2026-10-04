@@ -230,8 +230,7 @@ public class CaptureService extends Service {
         Mat mat = BmpMat.toMat(bmp);
         try {
             reading = BoardValidator.oriented(recogniser().recognise(
-                    mat, true, Advisor.getSettings().geometry(),
-                    !Advisor.getSettings().isRedAtBottom()));
+                    mat, true, Advisor.getSettings().geometry(), false));
         } finally {
             mat.release();
         }
@@ -268,7 +267,7 @@ public class CaptureService extends Service {
             overlay.showBubble("思考中…");
         }
         String fen = reading.toFen();
-        Analysis analysis = eng.analyse(fen, Advisor.getSettings().getThinkTimeMs());
+        Analysis analysis = eng.analyse(fen, PikafishEngine.THINK_TIME_MS);
         Advisor.publishAnalysis(analysis);
         MoveAdvice best = analysis.best;
         if (best == null) {

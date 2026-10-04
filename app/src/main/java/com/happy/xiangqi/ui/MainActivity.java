@@ -8,7 +8,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.widget.SeekBar;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -74,34 +73,6 @@ public class MainActivity extends AppCompatActivity {
                 toast("悬浮窗权限已开启");
             }
         });
-        b.switchRedBottom.setChecked(Advisor.getSettings().isRedAtBottom());
-        b.switchRedBottom.setOnCheckedChangeListener((v, checked) -> {
-            Advisor.getSettings().setRedAtBottom(checked);
-            b.textStatus.setText(statusText());
-        });
-        b.switchAlt.setChecked(Advisor.getSettings().isShowAlternatives());
-        b.switchAlt.setOnCheckedChangeListener((v, checked) ->
-                Advisor.getSettings().setShowAlternatives(checked));
-
-        int think = Advisor.getSettings().getThinkTimeMs();
-        b.seekThink.setProgress(Math.max(0, Math.min(97, (think - 300) / 100)));
-        b.textThink.setText("分析时长 " + think + " 毫秒");
-        b.seekThink.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                int ms = 300 + p * 100;
-                Advisor.getSettings().setThinkTimeMs(ms);
-                b.textThink.setText("分析时长 " + ms + " 毫秒");
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-            }
-        });
 
         b.textStatus.setText(statusText());
     }
@@ -114,9 +85,7 @@ public class MainActivity extends AppCompatActivity {
 
     private String statusText() {
         StringBuilder s = new StringBuilder();
-        s.append("棋盘朝向：自动判断（读不出来时按")
-                .append(Advisor.getSettings().isRedAtBottom() ? "红方在下" : "红方在上")
-                .append("）\n");
+        s.append("棋盘朝向：自动判断\n");
         s.append("模板来源：内置（开局.jpg 提取，32 张）\n");
         if (Advisor.getSettings().getCustomGeometry() != null) {
             s.append("校准：已自定义棋盘位置\n");
