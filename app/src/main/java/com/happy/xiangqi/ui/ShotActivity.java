@@ -252,7 +252,7 @@ public class ShotActivity extends AppCompatActivity {
                 BoardReading read;
                 Mat mat = BmpMat.toMat(bmp);
                 try {
-                    read = BoardValidator.oriented(rec.recognise(
+                    read = BoardValidator.forPlayer(rec.recognise(
                             mat, true, geometry, false));
                 } finally {
                     mat.release();

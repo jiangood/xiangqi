@@ -284,7 +284,7 @@ public class CalibrationActivity extends AppCompatActivity {
                 BoardReading result;
                 Mat mat = BmpMat.toMat(bmp);
                 try {
-                    result = BoardValidator.oriented(recogniserRef.recognise(
+                    result = BoardValidator.forPlayer(recogniserRef.recognise(
                             mat, true, geometry, false));
                 } finally {
                     mat.release();

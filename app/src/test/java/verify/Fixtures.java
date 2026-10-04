@@ -45,14 +45,9 @@ public final class Fixtures {
         return new File(System.getProperty("user.dir"));
     }
 
-    /** The reference captures the recognition tests run against. */
-    public static File referencesDir() {
-        return new File(root(), "references");
-    }
-
-    /** Where the annotated PNGs go. */
-    public static File annotatedDir() {
-        return new File(referencesDir(), "annotated");
+    /** The validation captures the recognition tests run against. */
+    public static File valDir() {
+        return new File(root(), "app/src/test/resources/val");
     }
 
     /** Optional bulk capture corpus. Not part of the repository. */
@@ -237,17 +232,17 @@ public final class Fixtures {
 
     private static List<Reference> referencesInstance;
 
-    /** Every JPEG in {@link #referencesDir()}, read once and cached. */
+    /** Every JPEG in {@link #valDir()}, read once and cached. */
     public static synchronized List<Reference> references() {
         if (referencesInstance == null) {
-            File[] files = referencesDir().listFiles(f -> f.isFile() && f.getName().endsWith(".jpg"));
+            File[] files = valDir().listFiles(f -> f.isFile() && f.getName().endsWith(".jpg"));
             List<File> sorted = new ArrayList<>();
             if (files != null) {
                 sorted.addAll(Arrays.asList(files));
                 sorted.sort(Comparator.comparing(File::getName));
             }
             if (sorted.isEmpty()) {
-                throw new IllegalStateException("no reference screenshots in " + referencesDir());
+                throw new IllegalStateException("no reference screenshots in " + valDir());
             }
             List<Reference> list = new ArrayList<>();
             for (File f : sorted) {
@@ -455,14 +450,6 @@ public final class Fixtures {
                 ref.reading.confidence,
                 ref.narrowestMargin(),
                 ref.reading.ambiguous.size());
-    }
-
-    /** Where {@link Overlay} writes the annotated copy of a capture. */
-    public static File annotatedFile(Reference ref) {
-        String name = ref.file.getName();
-        int dot = name.lastIndexOf('.');
-        String base = dot >= 0 ? name.substring(0, dot) : name;
-        return new File(annotatedDir(), base + ".png");
     }
 
     // ------------------------------------------------------------------ helpers

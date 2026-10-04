@@ -82,6 +82,21 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            // The recognition tests read the captures and templates relative to the repository
+            // root, the way the retired :verify module did.
+            it.workingDir = rootProject.projectDir
+            it.systemProperty("shot", project.findProperty("shot")?.toString() ?: "")
+            // The recognition overlay used to be drawn with Java2D; the tests are still happy
+            // (and explicit) about having no display.
+            it.systemProperty("java.awt.headless", "true")
+            it.maxHeapSize = "1g"
+            it.testLogging {
+                events("passed", "failed", "skipped")
+                showStandardStreams = true
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            }
+        }
     }
     // lintVitalRelease tries to reach the network to resolve check dependencies and fails
     // the build on a TLS-version mismatch. Lint is not a packaging requirement, so it is off.
@@ -110,6 +125,18 @@ androidComponents {
     }
 }
 
+/**
+ * The unit tests run the shipping recognition code on a desktop JVM, so they link against the
+ * desktop OpenCV build (`org.openpnp:opencv`) rather than the Android AAR. Both ship the same
+ * `org.opencv.*` classes, and the native library the desktop build loads is registered against
+ * its own bindings, so the Android classes must be kept off every test classpath.
+ */
+configurations.configureEach {
+    if (name.startsWith("test")) {
+        exclude(group = "org.opencv", module = "opencv")
+    }
+}
+
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
@@ -121,4 +148,6 @@ dependencies {
     implementation("org.opencv:opencv:4.10.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Desktop OpenCV with Windows/macOS/Linux natives bundled, for the JVM recognition tests.
+    testImplementation("org.openpnp:opencv:4.9.0-0")
 }

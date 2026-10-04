@@ -193,7 +193,7 @@ public class RealRecognitionTest {
     }
 
     private void assertHeldCapture(String name, int file, int rank, String code) {
-        File capture = new File(Fixtures.referencesDir(), name);
+        File capture = new File(Fixtures.valDir(), name);
         assertTrue("missing device capture " + capture, capture.isFile());
         Fixtures.Reference ref = Fixtures.readCapture(capture, rec(), false, BoardGeometry.DEFAULT);
         CellReading held = Fixtures.cellAt(ref.reading, file, rank);

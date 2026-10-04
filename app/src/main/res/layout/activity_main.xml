@@ -41,6 +41,13 @@
             android:text="启动捕获并开始支招" />
 
         <Button
+            android:id="@+id/buttonAutoAdvice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="自动支招：关" />
+
+        <Button
             android:id="@+id/buttonStop"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -68,7 +75,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:lineSpacingExtra="4dp"
-            android:text="用法：\n1. 授予悬浮窗权限并启动捕获\n2. 切回象棋游戏\n3. 点击悬浮按钮，识别棋盘并显示推荐走法\n\n提示：识别使用 OpenCV 模板匹配，对选中棋子的高亮环、亮度变化与压缩噪点都有容错。"
+            android:text="用法：\n1. 授予悬浮窗权限并启动捕获\n2. 切回象棋游戏\n3. 点击悬浮按钮，识别棋盘并显示推荐走法\n4. 点「自动支招：开」后，每约 1.5 秒截屏一次；先确认棋盘区域有效，再比较局面，只有变化时才自动给出走法\n\n提示：识别使用 OpenCV 模板匹配，对选中棋子的高亮环、亮度变化与压缩噪点都有容错。"
             android:textColor="#8A8A8A"
             android:textSize="12sp" />
     </LinearLayout>

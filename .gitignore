@@ -14,15 +14,28 @@ local.properties
 # Scratch output written by tools/analyze.py
 circles.npy
 
+# Python bytecode caches from the tools/ and skill scripts.
+__pycache__/
+*.pyc
+
 # Test sidecars: a golden-file mismatch writes one of these for diffing.
 *.actual.txt
 
 # Locally dropped release artifacts and engine packages. The APK is reproduced by
-# ./gradlew :app:assembleRelease; the zip is a downloaded Pikafish package.
+# ./gradlew :app:assembleRelease; the zip is a downloaded Pikafish package, and
+# an extracted copy of one is a directory beside it.
 /*.apk
 /*.zip
+/Pikafish*/
+
+# A stray device capture left in the repository root.
+/device_shot.png
 
 # Machine-specific wireless-debug notes and on-device debug captures.
 /adb.txt
 /screen_live.png
 /app_capture.png
+
+# Scratch screenshots pulled off a device before they are promoted into
+# app/src/test/resources/val/ (see .opencode/skills/screenshot-regression).
+/screenshot/

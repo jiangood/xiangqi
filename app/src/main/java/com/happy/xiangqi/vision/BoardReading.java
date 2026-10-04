@@ -60,6 +60,11 @@ public final class BoardReading {
         return new BoardReading(cells, geometry, redSideToMove, confidence, ambiguous, value);
     }
 
+    /** This reading with the side to move set explicitly. */
+    public BoardReading withRedSideToMove(boolean red) {
+        return new BoardReading(cells, geometry, red, confidence, ambiguous, flipped);
+    }
+
     /** This reading with the confidence and ambiguous set replaced. */
     public BoardReading withResult(float confidence, List<CellReading> ambiguous) {
         return new BoardReading(cells, geometry, redSideToMove, confidence, ambiguous, flipped);

@@ -36,7 +36,7 @@
 
 `.github/workflows/ci.yml` 在每次 push 到 main、每个 PR 以及手动触发时跑：
 
-1. `:app:testDebugUnitTest :verify:test`——测试是硬门槛，识别代码退化当天就能发现；
+1. `:app:testDebugUnitTest`——测试是硬门槛，识别代码退化当天就能发现；
 2. `:app:assembleDebug` 构建 debug 包，并作为工作流产物 `xiangqi-debug-apk` 上传，在 Actions 页面直接下载。
 
 不再有签名的 release 包，也没有 tag 触发的发布流程：只有一个人用，装 debug 就够。
@@ -83,22 +83,20 @@
 
 ## 识别可靠性
 
-用 `:verify` 模块在 JVM 上跑**真实的识别代码 + 真实模板 + 真实截图**验证（桌面版 OpenCV 的 Java API 与 Android AAR 一致，所以跑的就是手机上的那份源码）。
+用 `app` 的 JVM 单元测试在桌面 JVM 上跑**真实的识别代码 + 真实模板 + 真实截图**验证（桌面版 OpenCV 的 Java API 与 Android AAR 一致，只是原生库各自注册自己的绑定，所以跑的就是手机上的那份源码）。
 
-两张参考截图放在 `references/`（开局、残局各一张）。跑 `:verify:test` 会在 `references/annotated/` 生成叠加了识别结果的图：每个读到的格点画绿圈，圈里是该棋子的汉字；`margin < 0.12`、需要人工确认的棋子再套一圈红圈；顶部横幅给出棋子数、平均置信度、模糊格数和 FEN。**看图就能核对**，不用去读 FEN。画法和 App 里的 `BoardRenderer` 一致（同样的颜色、同样的字形表），只是用 Java2D 而不是 Android Canvas——OpenCV 的 `putText` 只有 Hershey 字体，写不出「車馬砲」。
-
-`references/` 里还有两张点住棋子时的真机截图 `picked_up_pawn.png`、`picked_up_general.png`（1.0.11 的「拿起」回归用）。批量扫描（`references()`、叠加图、开局/残局断言）只收 `.jpg`，这两张 `.png` 由 `heldPawnOnARealDeviceCaptureIsStillRead` / `heldGeneralOnARealDeviceCaptureIsStillRead` 单独读取，不参与批量扫描。
-
-叠加图每次运行都重画，永远反映当前识别结果；识别本身对不对，由下面这几条断言负责：
+截图放在 `app/src/test/resources/val/`（验证集）。识别本身对不对由断言负责，其中 `ReferenceSidecarTest` 走 **每一个** `val/*.txt` 侧车：侧车是同名截图的一份「FEN + 文字盘面」，识别结果必须与 FEN 逐格一致，不一致时写 `.actual.txt`（git-ignored）供比对——**丢一张截图加侧车就自动被覆盖，不用改测试**。侧车的文字盘面用与 `BoardRenderer.glyph` 同一张字形表渲染，棋盘下方断言逐格比对：
 
 | 验证 | 内容 | 结果 |
 |---|---|---|
 | 开局 | 32 子精确读出标准 FEN、90 格全访问、0 模糊格、所有 margin ≥ 0.12 | 通过，平均置信度 0.981 |
-| 残局 | 12 子，双将齐、各类不超上限、将帅不对脸、士象未越界 | 通过，平均置信度 0.864 |
+| 残局 | 双将齐、各类不超上限、将帅不对脸、士象未越界 | 通过 |
+| 侧车 | 每张带侧车的真机截图，识别结果与侧车 FEN 逐格一致 | 通过 |
 | 抗干扰 | 亮度 ×0.7 ~ ×1.3、JPEG 质量 50/75/90、10% 均匀噪声、轻度高斯模糊、棋子选中光环 | 32 子全部不变 |
 | 几何容差 | 原点偏移 (4px, 2px) + 步长 ×1.002 | 重拟合后仍读出 32 子 |
 | 通道顺序 | 用 Android 的输入顺序（ARGB_8888 → RGBA）喂同一张图 | 与桌面 BGR 逐子一致 |
-| 叠加图 | 尺寸与截图一致、每个圈都落在画面内、文件非空 | 通过 |
+
+`val/` 里还有几张点住棋子时的真机截图 `picked_up_pawn.png`、`picked_up_general.png`（1.0.11 的「拿起」回归用）和红色在上、悬浮窗报「未找到红帅」的 `红帅未识别.png`（1.0.13）。批量扫描（`references()` 与开局/残局断言）只收 `.jpg`，其余 `.png` 由各自的回归测试或侧车单独读取，不参与批量扫描。
 
 > **历史数据（语料已不在仓库中）**：更早还跑过一批 **195 张真实对局截图**（分三组，含 18 张红方在上），195 张里 194 张通过、1 张漏检一个黑将（0.5% 单点漏检，App 的校验会拦下它并提示，不会给出错误建议）；最低平均置信度 0.859。那批截图后来被删掉了，所以这个数字**无法从干净检出复现**，只作为背景保留。`GameScreenshotsTest` 仍然能跑同一套逐张校验，把截图放到 `images/`（红方在上的放 `images/2/`）即可；目录不存在时它会明确报 **skipped**，不会假装通过。
 
@@ -141,33 +139,32 @@
 
 **1.0.10**：修复「悬浮窗模式提示未找到红帅」。`BoardRecogniser` 之前按固定 96×96 像素裁每个交叉点，而模板是从 1080×2362 的参考截图裁的 96×96；棋盘位置按屏幕比例缩放了，裁图窗口却没有缩放。屏幕比参考宽（如 1440）时窗口只框到棋子中间，比参考窄（如 720）时窗口又框进邻格，两种情况都一个子也认不出，`BoardValidator` 首先报的就是「未找到红帅」。这条路径只在悬浮窗截全屏时走，选一张 1080 宽的截图看不出问题。现在窗口按当前棋盘步长相对参考步长缩放、再 resize 回 96 匹配，局部搜索偏移同比例缩放；参考步长从 `BoardGeometry.DEFAULT` 推导，新增 `verify` 回归测试覆盖 720 / 1080 / 1220 / 1440 宽。
 
-**1.0.11**：修复「点住（拿起）一颗子后识别不到它」。在游戏里按住棋子准备走时，游戏把这颗子画大并向上抬起；实测抬起子比普通子大约 **1.16 倍**、中心上移 **23~33px（约 0.2~0.3 个步长）**。`BoardRecogniser` 只按棋盘步长定一个裁切尺度、局部搜索只有 ±6px，两点都落在范围外，该格就被判成空格——被抬起的是红帅时，`BoardValidator` 首先报「未找到红帅」（这和 1.0.10 修的高分辨率缩放是两回事：那条是窗口没跟着棋盘缩，这条是单颗子的选中特效）。用手上真机帧验证：抬起的兵在正确尺度下模板得分 0.86~0.92，基础尺度下只有 0.38~0.57。现在在几何重拟合之后补一趟「拿起兜底」：只对通过对比度探针、却仍判空的格子，按 `{1.08, 1.12, 1.16, 1.20, 1.24}` 五个尺度和步长比例的 `{±0.12 横向, −0.30~−0.10 纵向}` 偏移再搜一遍；判定仍要求 `marginThreshold`，绝对分只放宽 `0.05`——因为拿起的子是不同的精灵图（放大、没有落地阴影），同一个帅实测 0.619，比 0.62 的正子线只差一点点，但领先次优棋种 0.18，毫不含糊。偏移限制在半格内，不会把邻子抓进空格；拿起的子保留格子中心，不影响重拟合和叠加图。新增两张真机截图回归：`heldPawnOnARealDeviceCaptureIsStillRead`（点住红兵，`references/picked_up_pawn.png`）和 `heldGeneralOnARealDeviceCaptureIsStillRead`（点住红帅、就是复现「未找到红帅」的那张，`references/picked_up_general.png`）。
+**1.0.11**：修复「点住（拿起）一颗子后识别不到它」。在游戏里按住棋子准备走时，游戏把这颗子画大并向上抬起；实测抬起子比普通子大约 **1.16 倍**、中心上移 **23~33px（约 0.2~0.3 个步长）**。`BoardRecogniser` 只按棋盘步长定一个裁切尺度、局部搜索只有 ±6px，两点都落在范围外，该格就被判成空格——被抬起的是红帅时，`BoardValidator` 首先报「未找到红帅」（这和 1.0.10 修的高分辨率缩放是两回事：那条是窗口没跟着棋盘缩，这条是单颗子的选中特效）。用手上真机帧验证：抬起的兵在正确尺度下模板得分 0.86~0.92，基础尺度下只有 0.38~0.57。现在在几何重拟合之后补一趟「拿起兜底」：只对通过对比度探针、却仍判空的格子，按 `{1.08, 1.12, 1.16, 1.20, 1.24}` 五个尺度和步长比例的 `{±0.12 横向, −0.30~−0.10 纵向}` 偏移再搜一遍；判定仍要求 `marginThreshold`，绝对分只放宽 `0.05`——因为拿起的子是不同的精灵图（放大、没有落地阴影），同一个帅实测 0.619，比 0.62 的正子线只差一点点，但领先次优棋种 0.18，毫不含糊。偏移限制在半格内，不会把邻子抓进空格；拿起的子保留格子中心，不影响重拟合和叠加图。新增两张真机截图回归：`heldPawnOnARealDeviceCaptureIsStillRead`（点住红兵，`val/picked_up_pawn.png`）和 `heldGeneralOnARealDeviceCaptureIsStillRead`（点住红帅、就是复现「未找到红帅」的那张，`val/picked_up_general.png`）。
 
-**1.0.12**：修复稀疏残局漏读棋子、误报「未找到黑将」。有些关卡全盘只有 5 子（如「车兵逞威 编号6」），够不到 `fitLattice` 要求的 10 个重拟合锚点，于是最终结果就是粗搜那一遍。粗搜的偏移栅格是 `{−6,−3,0,3,6}`，当某颗子的相关峰落在栅格之间时，最近采样点的分数可能刚好卡在 `presenceThreshold`（0.62）线下。截图中黑将的真实峰值在 `dx≈+1、dy≈−4` 处有 **0.915**，但栅格上最高只有 **0.598**，差 0.022 就被判成空格——尽管它领先次优棋种 **0.351**，分类毫无悬念。`BoardRecogniser` 现在把判定改成：分数在 `presenceThreshold` 以下 0.05 以内、且 `margin` 达到 `marginThreshold`，同样算有子（就是 1.0.11 给「拿起的子」用的同一档 slack）。空盘最高约 0.54、真子约 0.75，这档 slack 够不到背景，逐张回归确认不会凭空造子。真机截图 `references/level6.png` 配 FEN 侧车 `level6.txt` 作为回归。同时把参考截图纳入 `references/*.txt` 侧车校验（`ReferenceSidecarTest`）：每张已知局面的真机截图配一份「FEN + 文字盘面」，识别结果必须与之一致，不一致时写 `.actual.txt` 供比对——以后丢一张截图加侧车就自动被覆盖。
+**1.0.12**：修复稀疏残局漏读棋子、误报「未找到黑将」。有些关卡全盘只有 5 子（如「车兵逞威 编号6」），够不到 `fitLattice` 要求的 10 个重拟合锚点，于是最终结果就是粗搜那一遍。粗搜的偏移栅格是 `{−6,−3,0,3,6}`，当某颗子的相关峰落在栅格之间时，最近采样点的分数可能刚好卡在 `presenceThreshold`（0.62）线下。截图中黑将的真实峰值在 `dx≈+1、dy≈−4` 处有 **0.915**，但栅格上最高只有 **0.598**，差 0.022 就被判成空格——尽管它领先次优棋种 **0.351**，分类毫无悬念。`BoardRecogniser` 现在把判定改成：分数在 `presenceThreshold` 以下 0.05 以内、且 `margin` 达到 `marginThreshold`，同样算有子（就是 1.0.11 给「拿起的子」用的同一档 slack）。空盘最高约 0.54、真子约 0.75，这档 slack 够不到背景，逐张回归确认不会凭空造子。真机截图 `val/level6.png` 配 FEN 侧车 `level6.txt` 作为回归。同时把参考截图纳入 `val/*.txt` 侧车校验（`ReferenceSidecarTest`）：每张已知局面的真机截图配一份「FEN + 文字盘面」，识别结果必须与之一致，不一致时写 `.actual.txt` 供比对——以后丢一张截图加侧车就自动被覆盖。
 
 ## 开发者
 
-源码全部为 Java：`app/src/main/java`、`app/src/test/java`，`:verify` 的测试在 `verify/src/test/java`（该模块用 `java` 插件，直接复用 app 的 `vision` / `engine` 源码目录）。
+源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest   # 61 个 JVM 单元测试
-.\gradlew.bat :verify:test             # 真实识别验证 + 生成叠加图
+.\gradlew.bat :app:testDebugUnitTest   # 78 个 JVM 单元测试（含真实识别验证）
 .\gradlew.bat :app:assembleDebug
 ```
 
-`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜）、照面将军判定、识别结果校验（缺将/超子/朝向反了）。
+`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜）、照面将军判定、识别结果校验（缺将/超子/朝向反了），以及在桌面 JVM 上跑 `BoardRecogniser` 本体。
 
-`:verify` 用桌面 OpenCV（`org.openpnp:opencv`）跑 `BoardRecogniser` 本体，直接复用 `app` 的源码目录，因此识别代码的改动会立刻在这里被验证。Android 专属的几个文件（`AndroidTemplateSource`、`BoardRenderer`、`PikafishEngine`）在该模块里排除。测试间的公共部分（模板加载、图片解码、合法性规则、棋盘渲染）都收在 `Fixtures.kt`，判定规则只有一份；叠加图在 `Overlay.kt`。
+识别验证用桌面 OpenCV（`org.openpnp:opencv`）跑真实模板与 `val/` 里的真实截图。`app/build.gradle.kts` 在 `test*` 配置上排除了 Android 的 `org.opencv:opencv` AAR——两套 `org.opencv.*` 会抢同一个原生库的注册，必须只留桌面绑定。测试间的公共部分（模板加载、图片解码、合法性规则、ASCII 盘面）都收在 `verify/Fixtures.java`，判定规则只有一份。
 
 `ChannelOrderTest` 单独说一句：桌面解码（`Imgcodecs.imdecode`）给的是 **BGR**，而 Android 的 `Utils.bitmapToMat` 对 ARGB_8888 位图给的是 **RGBA**。打分是「裁切图 × 模板」的掩膜内积，**通道置换并不免费**——只对一边置换会改掉相关性。这个测试就用 Android 的顺序喂同一张图，要求读出的棋子和桌面逐子一致。曾经这里把 4 通道输入当成 BGRA 原样透传，结果开局只读出 12 颗、平均置信度从 0.981 掉到 0.768。「三个通道求和不变」是对的，但求和只用在算均值上，不能拿来给内积开脱。
 
 **1.0.5**：悬浮窗的截图转换 `BitmapConverter` 之前有一条“快速路径”，把 RGBA 平面当整数直接交给 `Bitmap.setPixels`（它要的是 ARGB），红蓝因此互换；再经 `bitmapToMat` 和 `toBgra` 后，识别器拿到的仍是红蓝颠倒的一帧，表现就是漏子、找不到将帅（悬浮按钮提示“识别可能有误”）。现在改成始终按字节位置读取，和画廊/分享路径完全一致。同一个版本的分享/选图界面补上了异常处理：识别或引擎抛错时在页面上报错，不再直接崩掉整个 App。
 
-排查单张截图（`-Pshot` 可以给 `references/` 下的文件名、仓库根相对路径，或任意一个文件名）：
+排查单张截图（`-Pshot` 可以给 `val/` 下的文件名、仓库根相对路径，或任意一个文件名）：
 
 ```powershell
-.\gradlew.bat :verify:test --tests "verify.SingleShotTest" -Pshot="残局.jpg"
+.\gradlew.bat :app:testDebugUnitTest --tests "verify.SingleShotTest" -Pshot="残局.jpg"
 ```
 
-不带 `-Pshot` 时会把 `references/` 下的参考图按两种朝向各 dump 一遍，用来定位某张图为什么读不出来。
+不带 `-Pshot` 时会把 `val/` 下的参考图按两种朝向各 dump 一遍，用来定位某张图为什么读不出来。
 

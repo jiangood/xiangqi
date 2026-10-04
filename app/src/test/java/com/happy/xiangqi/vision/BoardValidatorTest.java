@@ -221,6 +221,28 @@ public class BoardValidatorTest {
         assertEquals(asBroken.toFen(), BoardValidator.oriented(asBroken).toFen());
     }
 
+    /**
+     * The side to move is the player looking at their own game, whose pieces sit at the bottom
+     * of the capture. A constant side meant a player holding the black pieces was answered for
+     * red — the UI came back with red notation (炮五进四) the black player had no piece for.
+     */
+    @Test
+    public void theSideToMoveIsTheSideAtTheBottomOfTheCapture() {
+        // Red's back rank at the top: black is at the bottom, so black is to move.
+        BoardReading redAtTop = BoardValidator.forPlayer(reading(mirror(startPosition)));
+        assertTrue("red-at-top should have been flipped: " + redAtTop.toFen(), redAtTop.flipped);
+        assertTrue("black is at the bottom, so black is to move: " + redAtTop.toFen(),
+                redAtTop.toFen().contains(" b "));
+        assertEquals("setting the side must not move a piece",
+                reading(startPosition).toFen().replace(" w ", " b "), redAtTop.toFen());
+
+        // Red's back rank at the bottom: red is to move.
+        BoardReading redAtBottom = BoardValidator.forPlayer(reading(startPosition));
+        assertFalse("nothing to fix here", redAtBottom.flipped);
+        assertTrue("red is at the bottom, so red is to move: " + redAtBottom.toFen(),
+                redAtBottom.toFen().contains(" w "));
+    }
+
     private static Map<Integer, String> mirror(Map<Integer, String> codes) {
         Map<Integer, String> out = new HashMap<>();
         for (Map.Entry<Integer, String> e : codes.entrySet()) {

@@ -2,6 +2,7 @@ package verify;
 
 import static org.junit.Assert.assertTrue;
 
+import com.happy.xiangqi.vision.BoardRenderer;
 import com.happy.xiangqi.vision.CellReading;
 
 import org.junit.BeforeClass;
@@ -16,7 +17,8 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Validates the real-device captures under {@code references/} against their FEN sidecars.
+ * Validates the real-device captures under {@code app/src/test/resources/val} against their FEN
+ * sidecars.
  *
  * <p>Convention: every real-device screenshot whose position is known gets a text file with the
  * same base name ({@code 开局.jpg} -> {@code 开局.txt}, {@code picked_up_pawn.png} ->
@@ -49,7 +51,7 @@ public class ReferenceSidecarTest {
     @Test
     public void everySidecarValidatesItsRealDeviceCapture() {
         List<File> sidecars = sidecars();
-        assertTrue("no FEN sidecars in " + Fixtures.referencesDir(),
+        assertTrue("no FEN sidecars in " + Fixtures.valDir(),
                 !sidecars.isEmpty());
 
         List<String> problems = new ArrayList<>();
@@ -90,9 +92,9 @@ public class ReferenceSidecarTest {
         assertTrue(String.join("\n", problems), problems.isEmpty());
     }
 
-    /** Every {@code references/*.txt}, sorted. */
+    /** Every {@code val/*.txt}, sorted. */
     private static List<File> sidecars() {
-        File[] files = Fixtures.referencesDir().listFiles(
+        File[] files = Fixtures.valDir().listFiles(
                 f -> f.isFile() && f.getName().endsWith(".txt"));
         List<File> out = new ArrayList<>();
         if (files != null) {
@@ -140,7 +142,7 @@ public class ReferenceSidecarTest {
                     sb.append(' ');
                 }
                 CellReading cell = Fixtures.cellAt(ref.reading, f, r);
-                sb.append(cell != null && cell.code != null ? Overlay.glyph(cell.code) : EMPTY);
+                sb.append(cell != null && cell.code != null ? BoardRenderer.glyph(cell.code) : EMPTY);
             }
             sb.append('\n');
         }
@@ -209,7 +211,7 @@ public class ReferenceSidecarTest {
         return out;
     }
 
-    /** FEN letter -> the same glyph {@code Overlay} draws on the screenshot. */
+    /** FEN letter -> the same glyph {@code BoardRenderer} draws on the screenshot. */
     private static String glyphFor(char c) {
         char lower = Character.toLowerCase(c);
         String type;
@@ -223,6 +225,6 @@ public class ReferenceSidecarTest {
             case 'p': type = Character.isUpperCase(c) ? "bing" : "zu"; break;
             default: return "?";
         }
-        return Overlay.glyph((Character.isUpperCase(c) ? "r_" : "b_") + type);
+        return BoardRenderer.glyph((Character.isUpperCase(c) ? "r_" : "b_") + type);
     }
 }

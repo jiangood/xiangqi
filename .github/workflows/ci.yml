@@ -17,8 +17,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      # references/ has Chinese filenames; a C/POSIX locale leaves sun.jnu.encoding as ASCII
-      # and the JVM then cannot find 开局.jpg.
+      # app/src/test/resources/val has Chinese filenames; a C/POSIX locale leaves
+      # sun.jnu.encoding as ASCII and the JVM then cannot find 开局.jpg.
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
     steps:
@@ -43,7 +43,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Unit tests
-        run: ./gradlew :app:testDebugUnitTest :verify:test --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --stacktrace

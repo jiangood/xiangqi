@@ -9,36 +9,38 @@ is the deep, mostly-Chinese reference — this file is the short version an agen
 Run from the repo root with the Gradle wrapper.
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :verify:test   # full test gate (CI runs this before building)
+.\gradlew.bat :app:testDebugUnitTest                  # full test gate (CI runs this before building)
 .\gradlew.bat :app:assembleDebug                    # debug APK -> app\build\outputs\apk\debug\xiangqi-<version>-debug.apk
 .\gradlew.bat :app:installDebug                     # install on a connected device
 ```
 
 - One verify test / one screenshot:
-  `.\gradlew.bat :verify:test --tests "verify.SingleShotTest" -Pshot="残局.jpg"`
-- Tests read fixtures relative to the repo root; the `:verify` test task sets its working dir there.
+  `.\gradlew.bat :app:testDebugUnitTest --tests "verify.SingleShotTest" -Pshot="残局.jpg"`
+- Tests read fixtures relative to the repo root; the unit-test task sets its working dir there.
 - On a non-UTF-8 shell (Linux CI) set `LANG=C.UTF-8 LC_ALL=C.UTF-8`, otherwise the JVM cannot open
-  the Chinese filenames under `references/`.
+  the Chinese filenames under `app/src/test/resources/val/`.
 
 ## Layout
 
 - `app/` — the Android app; all Java under `app/src/main/java/com/happy/xiangqi/`.
   - `vision/` — OpenCV template recognition (`BoardRecogniser`, `BoardGeometry`, `BoardReading`).
-    Intentionally uses no Android types so `:verify` can reuse it.
+    Uses no Android types (except `BoardRenderer`/`AndroidTemplateSource`), so the JVM unit tests
+    run the same code the app ships.
   - `engine/` — board/move model, Chinese notation, and `PikafishEngine`, which execs
     `nativeLibraryDir/libpikafish.so` as a child process.
-- `verify/` — plain-JVM module (no Android SDK). `verify/build.gradle.kts` points its source set at
-  the app's `vision` and `engine` packages and excludes the Android-only `AndroidTemplateSource`,
-  `BoardRenderer`, `PikafishEngine`. **A recognition change is exercised by `:verify:test` with no
-  copy step.** Shared test plumbing is in `verify/src/test/java/verify/Fixtures.java` (templates off
-  disk, decoding, legality rules, ASCII grid); overlay drawing is `Overlay.java`.
+- `app/src/test/` — the JVM unit tests. `java/verify/` is the recognition suite (shared plumbing in
+  `verify/Fixtures.java`: templates off disk, decoding, legality rules, ASCII grid), and it runs the
+  app's real `vision`/`engine` sources directly, so **a recognition change is exercised by
+  `:app:testDebugUnitTest` with no copy step.** Those tests link the desktop OpenCV build
+  (`org.openpnp:opencv`) instead of the Android AAR; `configurations` excludes `org.opencv:opencv`
+  from every `test*` classpath so the desktop bindings register their own native library.
 - `tools/` — standalone Python analysis/reference scripts (`extract_templates.py`, `ref_engine.py`,
   `fit_grid.py`, ...). Not part of the Gradle build.
 - `app/src/main/assets/` — 32 piece templates + `templates.json`, and the ~50 MB `engine/pikafish.nnue`.
 
-## `references/`: screenshots and their FEN sidecars
+## `app/src/test/resources/val/`: screenshots and their FEN sidecars
 
-- Every real-device screenshot belongs in `references/`.
+- Every real-device screenshot belongs in `app/src/test/resources/val/` (the validation set).
 - A capture whose position is known gets a **sidecar** text file with the same base name
   (`开局.jpg` -> `开局.txt`, `picked_up_pawn.png` -> `picked_up_pawn.txt`,
   `level6.png` -> `level6.txt`), in exactly this shape:
@@ -48,14 +50,13 @@ Run from the repo root with the Gradle wrapper.
      right-aligned in two columns, then nine space-separated glyphs. A piece is its Chinese
      character; an empty point is the **full-width** `．` (U+FF0E). Both are two display columns,
      so the grid stays aligned in a monospace CJK font (an ASCII `.` does not).
-- `verify/src/test/java/verify/ReferenceSidecarTest.java` walks **every** `references/*.txt`, checks
+- `app/src/test/java/verify/ReferenceSidecarTest.java` walks **every** `val/*.txt`, checks
   that shape, checks the text board agrees with line 1, then recognises the same-named image and
   requires the reading to agree too. On a mismatch it writes `<name>.actual.txt` (git-ignored) for
   diffing. Drop in an image + sidecar and it is covered — do not hard-code the FEN in a test.
-- `Fixtures.references()` batch-scans only `references/*.jpg` (opening + endgame) and auto-picks
+- `Fixtures.references()` batch-scans only `val/*.jpg` (opening + endgame) and auto-picks
   orientation. The held-piece `.png` captures are read individually by `RealRecognitionTest`; `.txt`
   sidecars never enter the batch because they are not `.jpg`.
-- `:verify:test` also regenerates `references/annotated/*.png`, the by-eye overlay.
 
 ## Recognition gotchas
 
@@ -74,7 +75,8 @@ Run from the repo root with the Gradle wrapper.
 - Orientation is decided only by the confinement rule (general/advisors stay in the palace,
   elephants can't cross the river); chariots/cannons/pawns may be anywhere. There is no manual
   orientation switch, on purpose.
-- Glyph rendering has one table (`BoardRenderer.glyph`, mirrored in `Overlay.glyph`). Reuse it.
+- Glyph rendering has one table (`BoardRenderer.glyph`); the sidecar test reuses it rather than
+  defining a second copy.
 
 ## Packaging and engine gotchas
 
@@ -93,4 +95,4 @@ Run from the repo root with the Gradle wrapper.
 ## CI
 
 `.github/workflows/ci.yml` runs on push to `main`, on PRs, and manually: tests first
-(`:app:testDebugUnitTest :verify:test`), then `:app:assembleDebug`, then uploads the debug APK.
+(`:app:testDebugUnitTest`), then `:app:assembleDebug`, then uploads the debug APK.

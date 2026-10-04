@@ -33,6 +33,16 @@ public class OverlayController {
     /** Recognition details are longer than a move, so they stay up a little longer. */
     private static final long DETAIL_DISMISS_MS = 15000L;
 
+    /** Left edge and width of the 识图 button inside the button window, in dp. */
+    private static final int RECOGNISE_LEFT_DP = 68;
+    private static final int RECOGNISE_WIDTH_DP = 64;
+    /**
+     * Gap between a result card and the bottom of the phone, in dp. Both the advice card and the
+     * recognition detail card are anchored to the bottom edge so the reading never covers the
+     * board, wherever the floating button has been dragged.
+     */
+    private static final int BOTTOM_MARGIN_DP = 12;
+
     private final Context context;
     private final Runnable onCaptureTapped;
     private final Runnable onRecogniseTapped;
@@ -79,7 +89,8 @@ public class OverlayController {
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setBackgroundResource(android.R.drawable.btn_default);
         btn.setPadding(dp(12), dp(10), dp(12), dp(10));
-        FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(dp(64), dp(48));
+        FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(
+                dp(RECOGNISE_WIDTH_DP), dp(48));
         btnParams.gravity = Gravity.TOP | Gravity.START;
         root.addView(btn, btnParams);
 
@@ -93,9 +104,10 @@ public class OverlayController {
         recognise.setTypeface(Typeface.DEFAULT_BOLD);
         recognise.setBackgroundResource(android.R.drawable.btn_default);
         recognise.setPadding(dp(12), dp(10), dp(12), dp(10));
-        FrameLayout.LayoutParams radParams = new FrameLayout.LayoutParams(dp(64), dp(48));
+        FrameLayout.LayoutParams radParams = new FrameLayout.LayoutParams(
+                dp(RECOGNISE_WIDTH_DP), dp(48));
         radParams.gravity = Gravity.TOP | Gravity.START;
-        radParams.leftMargin = dp(68);
+        radParams.leftMargin = dp(RECOGNISE_LEFT_DP);
         root.addView(recognise, radParams);
 
         TextView st = new TextView(context);
@@ -179,20 +191,22 @@ public class OverlayController {
         showBubble(text.length() > 12 ? text.substring(0, 12) : text);
     }
 
-    /** Show the recommended move as text. Replaces whatever was shown before. */
+    /** Show the recommended move as text, anchored to the bottom of the phone. */
     public void showAdvice(Analysis analysis) {
         handler.post(() -> {
+            ensureButton();
             FrameLayout layer = ensureAdviceLayer();
             if (layer == null) {
                 return;
             }
             layer.removeAllViews();
+            View card = makeAdviceCard(analysis);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT);
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            lp.bottomMargin = dp(72);
-            layer.addView(makeAdviceCard(analysis), lp);
+            lp.bottomMargin = dp(BOTTOM_MARGIN_DP);
+            layer.addView(card, lp);
             // auto-dismiss so the advice never sits on top of the game; a new tap restarts the
             // countdown instead of stacking another pending dismissal (which would hide the
             // newest card at the first tap's 9s mark)
@@ -203,9 +217,10 @@ public class OverlayController {
 
     /**
      * Show a multi-line recognition/debug card. Used by the 识图 button to surface the raw
-     * reading and any problems, which the one-line caption is too small for.
+     * reading and any problems, which the one-line caption is too small for. There is no title
+     * line; the state is carried by the text colour.
      */
-    public void showDetail(String title, String body, int titleColor) {
+    public void showDetail(String body, int textColor) {
         handler.post(() -> {
             FrameLayout layer = ensureAdviceLayer();
             if (layer == null) {
@@ -216,14 +231,14 @@ public class OverlayController {
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT);
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            lp.bottomMargin = dp(72);
-            layer.addView(makeDetailCard(title, body, titleColor), lp);
+            lp.bottomMargin = dp(BOTTOM_MARGIN_DP);
+            layer.addView(makeDetailCard(body, textColor), lp);
             handler.removeCallbacks(dismissAdvice);
             handler.postDelayed(dismissAdvice, DETAIL_DISMISS_MS);
         });
     }
 
-    private View makeDetailCard(String title, String body, int titleColor) {
+    private View makeDetailCard(String body, int textColor) {
         LinearLayoutBox box = new LinearLayoutBox(context);
         GradientDrawable background = new GradientDrawable();
         background.setCornerRadius(dp(14));
@@ -233,11 +248,12 @@ public class OverlayController {
         int pad = dp(18);
         box.setPadding(pad, dp(12), pad, dp(12));
 
-        box.addView(text(title, 17f, titleColor, true));
-
-        TextView detail = text(body, 13f, 0xFFEDEDED, false);
-        detail.setPadding(0, dp(8), 0, 0);
+        TextView detail = text(body, 13f, textColor, false);
         detail.setMaxWidth(dp(300));
+        // The board grid only lines up when every cell has the same display width. The default
+        // proportional face does not guarantee that for the space separators, so use a fixed
+        // advance face; CJK glyphs fall back to the system CJK face at one em each.
+        detail.setTypeface(Typeface.MONOSPACE);
         box.addView(detail);
 
         return box;

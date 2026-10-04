@@ -10,14 +10,14 @@ import java.util.List;
  * Scratch: dump the reading for a single named capture, to eyeball a misread.
  *
  * <p>{@code -Pshot=} accepts a path relative to the repository root, a name under
- * {@code references/}, or a bare filename.
+ * {@code app/src/test/resources/val}, or a bare filename.
  */
 public class SingleShotTest {
 
     private File resolve(String name) {
         List<File> candidates = java.util.Arrays.asList(
                 new File(Fixtures.root(), name),
-                new File(Fixtures.referencesDir(), name),
+                new File(Fixtures.valDir(), name),
                 new File(Fixtures.imagesDir(), name)
         );
         for (File candidate : candidates) {
@@ -69,7 +69,7 @@ public class SingleShotTest {
             File file = resolve(name);
             if (file == null) {
                 System.out.println("no such capture: " + name + " (looked in " + Fixtures.root()
-                        + ", " + Fixtures.referencesDir() + ")");
+                        + ", " + Fixtures.valDir() + ")");
                 return;
             }
             dump(file);
@@ -77,7 +77,7 @@ public class SingleShotTest {
         }
         List<Fixtures.Reference> refs = Fixtures.references();
         System.out.println("no -Pshot given; dumping " + refs.size() + " reference capture(s) in "
-                + Fixtures.referencesDir());
+                + Fixtures.valDir());
         for (Fixtures.Reference ref : refs) {
             dump(ref.file);
         }

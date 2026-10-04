@@ -22,5 +22,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "XiangqiAdvisor"
 include(":app")
-// Plain-JVM harness that runs the shipping recognition code against the real templates.
-include(":verify")

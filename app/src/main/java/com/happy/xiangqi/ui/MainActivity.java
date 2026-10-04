@@ -3,6 +3,7 @@ package com.happy.xiangqi.ui;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -61,6 +62,7 @@ public class MainActivity extends AppCompatActivity {
 
         b.buttonPickShot.setOnClickListener(v -> pickShotLauncher.launch("image/*"));
         b.buttonStart.setOnClickListener(v -> requestProjection());
+        b.buttonAutoAdvice.setOnClickListener(v -> toggleAutoAdvice());
         b.buttonStop.setOnClickListener(v -> {
             CaptureService.stop(this);
             toast("已停止");
@@ -75,12 +77,35 @@ public class MainActivity extends AppCompatActivity {
         });
 
         b.textStatus.setText(statusText());
+        updateAutoAdviceButton();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         b.textStatus.setText(statusText());
+        updateAutoAdviceButton();
+    }
+
+    /**
+     * Turn auto-advice on or off. The capture service owns the loop, so the toggle only makes
+     * sense once the projection is live; before that, point the user at the start button rather
+     * than silently toggling a setting that nothing is reading.
+     */
+    private void toggleAutoAdvice() {
+        if (!CaptureService.isRunning()) {
+            toast("请先点「启动捕获并开始支招」");
+            return;
+        }
+        boolean next = !Advisor.getSettings().isAutoAnalyse();
+        Advisor.getSettings().setAutoAnalyse(next);
+        updateAutoAdviceButton();
+        toast(next ? "已开启自动支招：局面变化时自动给出走法" : "已关闭自动支招");
+    }
+
+    private void updateAutoAdviceButton() {
+        boolean on = Advisor.getSettings().isAutoAnalyse();
+        b.buttonAutoAdvice.setText(on ? "自动支招：开" : "自动支招：关");
     }
 
     private String statusText() {
@@ -111,7 +136,18 @@ public class MainActivity extends AppCompatActivity {
         }
         MediaProjectionManager mpm = (MediaProjectionManager)
                 getSystemService(MEDIA_PROJECTION_SERVICE);
-        projectionLauncher.launch(mpm.createScreenCaptureIntent());
+        // Android 14+ (API 34) lets the user scope a projection to a single app. If that app is
+        // ours, the virtual display mirrors only our own floating overlay and the board behind it
+        // is black, so recognition always sees "no pieces". Pin the consent to the whole default
+        // display so the game underneath is actually captured.
+        Intent capture;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            capture = mpm.createScreenCaptureIntent(
+                    MediaProjectionConfig.createConfigForDefaultDisplay());
+        } else {
+            capture = mpm.createScreenCaptureIntent();
+        }
+        projectionLauncher.launch(capture);
     }
 
     private boolean hasOverlayPermission() {

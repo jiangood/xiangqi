@@ -96,6 +96,22 @@ public final class BoardValidator {
     }
 
     /**
+     * The reading as the player looking at the capture needs it: orientation decided from the
+     * pieces, and the side to move set to whoever is at the bottom of the screen.
+     *
+     * <p>The player asking for advice is the one whose game this is, and their pieces are the
+     * ones nearest the bottom of the screen. {@link #oriented(BoardReading)} already says which
+     * end that is, so the side to move follows: with red at the bottom it is red to move, with
+     * red at the top it is black. Without this the caller's constant stood — and it was red, so
+     * a player holding the black pieces was answered for the other side (the move came back as
+     * red notation the black player could not play).
+     */
+    public static BoardReading forPlayer(BoardReading reading) {
+        BoardReading oriented = oriented(reading);
+        return oriented.withRedSideToMove(!oriented.flipped);
+    }
+
+    /**
      * True when no piece stands where the rules say it can never stand.
      *
      * <ul>

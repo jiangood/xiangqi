@@ -10,11 +10,17 @@ import org.opencv.imgcodecs.Imgcodecs;
 import org.opencv.imgproc.Imgproc;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Recognises the 9x10 board in a screenshot with OpenCV template matching.
@@ -39,7 +45,7 @@ import java.util.Set;
  * 6. Confident matches least-squares refit the lattice, then the board is re-read.
  *
  * <p>This class deliberately depends on nothing but OpenCV, so the exact code that ships in
- * the app can also be executed on a plain JVM (see the {@code :verify} module).
+ * the app can also be executed on a plain JVM (see {@code app/src/test/java/verify}).
  */
 public class BoardRecogniser {
 
@@ -85,10 +91,45 @@ public class BoardRecogniser {
     private float[] maskWeights = new float[0];
     private float maskWeightSum = 1f;
 
-    // reusable buffers
-    private Mat window;
-    private Mat shrunk;
-    private byte[] pix = new byte[0];
+    /**
+     * Per-thread scratch. Reading a board scores all 90 intersections independently, so the
+     * ranks are spread over a small pool and every worker needs its own crop window, pixel
+     * buffer and centred-crop buffer.
+     */
+    private static final class Scratch {
+        final Mat window = new Mat();
+        final Mat shrunk = new Mat();
+        final byte[] pix = new byte[CANON * CANON * 3];
+        /**
+         * The current crop with the masked mean subtracted, filled by {@link #prepareCrop} once
+         * per offset. Recomputing it for every template was the hottest redundant work.
+         */
+        final float[] centred = new float[CANON * CANON * 3];
+        float da;
+    }
+
+    private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
+    /**
+     * Ranks are independent, so the heavy per-square search runs on this shared pool. Null on a
+     * single-core device, where threading would only add overhead. Shared across recogniser
+     * instances: building a recogniser is cheap, a pool is not, and every worker gets its own
+     * {@link Scratch} through {@link #SCRATCH}.
+     */
+    private static final ExecutorService POOL = createPool();
+
+    private static ExecutorService createPool() {
+        int cores = Runtime.getRuntime().availableProcessors();
+        int workers = Math.max(1, Math.min(10, cores));
+        if (workers <= 1) {
+            return null;
+        }
+        return Executors.newFixedThreadPool(workers, r -> {
+            Thread t = new Thread(r, "xiangqi-recognise");
+            t.setDaemon(true);
+            return t;
+        });
+    }
 
     private final float[] maskLookup = new float[CANON * CANON];
 
@@ -410,10 +451,7 @@ public class BoardRecogniser {
                                    boolean coarse, boolean flipped) {
         List<Tpl> set = coarse ? representatives : templates;
         double[] offsets = coarse ? COARSE_OFFSETS : FINE_OFFSETS;
-        List<CellReading> cells = new ArrayList<>(90);
-        ensureBuffers();
-        Mat win = window;
-        Mat small = shrunk;
+        CellReading[] cells = new CellReading[90];
 
         // Follow the board's scale: the templates are 96 px cuts from the reference
         // capture, so a screen that draws the pieces larger needs a proportionally larger
@@ -423,67 +461,111 @@ public class BoardRecogniser {
         double offsetScaleX = winW / (double) CANON;
         double offsetScaleY = winH / (double) CANON;
 
-        for (int rank = 0; rank < 10; rank++) {
-            for (int file = 0; file < 9; file++) {
-                double cx = g.centreX(file);
-                double cy = g.centreY(rank);
-                int x0 = (int) Math.round(cx - winW / 2.0);
-                int y0 = (int) Math.round(cy - winH / 2.0);
+        if (POOL == null) {
+            Scratch sc = SCRATCH.get();
+            for (int rank = 0; rank < 10; rank++) {
+                readRank(src, g, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
+                        rank, cells, sc);
+            }
+        } else {
+            // The ranks are independent, so hand them out and put the results back by index.
+            List<Callable<Void>> tasks = new ArrayList<>(10);
+            for (int rank = 0; rank < 10; rank++) {
+                final int r = rank;
+                tasks.add(() -> {
+                    readRank(src, g, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
+                            r, cells, SCRATCH.get());
+                    return null;
+                });
+            }
+            await(tasks, "recognition");
+        }
+        return new BoardReading(Arrays.asList(cells), g, redSideToMove, 0f,
+                new ArrayList<CellReading>(), flipped);
+    }
 
-                if (contrast(src, x0, y0, winW, winH) < contrastThreshold) {
-                    cells.add(new CellReading(file, rank, null, -1f, 0f,
-                            (float) cx, (float) cy, 0f, 0f));
-                    continue;
-                }
+    /** Read one rank (9 intersections) into {@code cells[rank * 9 + file]}. */
+    private void readRank(Mat src, BoardGeometry g, List<Tpl> set, double[] offsets,
+                          int winW, int winH, double offsetScaleX, double offsetScaleY,
+                          int rank, CellReading[] cells, Scratch sc) {
+        Mat win = sc.window;
+        Mat small = sc.shrunk;
+        for (int file = 0; file < 9; file++) {
+            double cx = g.centreX(file);
+            double cy = g.centreY(rank);
+            int x0 = (int) Math.round(cx - winW / 2.0);
+            int y0 = (int) Math.round(cy - winH / 2.0);
 
-                float bestScore = -2f;
-                float bestMargin = 0f;
-                String bestCode = null;
-                double bestDx = 0.0;
-                double bestDy = 0.0;
-                for (double dy : offsets) {
-                    for (double dx : offsets) {
-                        int sx = (int) (x0 + dx * offsetScaleX);
-                        int sy = (int) (y0 + dy * offsetScaleY);
-                        if (!copyWindow(src, sx, sy, winW, winH, win)) {
-                            continue;
-                        }
-                        Imgproc.resize(win, small, new Size(CANON, CANON));
-                        readPixels(small);
-                        // Best template, plus the best template of a *different* piece type: the
-                        // gap between the two is what says whether the class is settled.
-                        Match m = classify(set);
-                        if (m.score > bestScore) {
-                            bestScore = m.score;
-                            bestCode = m.code;
-                            bestDx = dx * offsetScaleX;
-                            bestDy = dy * offsetScaleY;
-                            bestMargin = m.margin;
-                        }
+            if (contrast(src, x0, y0, winW, winH) < contrastThreshold) {
+                cells[rank * 9 + file] = new CellReading(file, rank, null, -1f, 0f,
+                        (float) cx, (float) cy, 0f, 0f);
+                continue;
+            }
+
+            float bestScore = -2f;
+            float bestMargin = 0f;
+            String bestCode = null;
+            double bestDx = 0.0;
+            double bestDy = 0.0;
+            for (double dy : offsets) {
+                for (double dx : offsets) {
+                    int sx = (int) (x0 + dx * offsetScaleX);
+                    int sy = (int) (y0 + dy * offsetScaleY);
+                    if (!copyWindow(src, sx, sy, winW, winH, win)) {
+                        continue;
+                    }
+                    Imgproc.resize(win, small, new Size(CANON, CANON));
+                    readPixels(small, sc);
+                    // Best template, plus the best template of a *different* piece type: the
+                    // gap between the two is what says whether the class is settled.
+                    Match m = classify(set, sc);
+                    if (m.score > bestScore) {
+                        bestScore = m.score;
+                        bestCode = m.code;
+                        bestDx = dx * offsetScaleX;
+                        bestDy = dy * offsetScaleY;
+                        bestMargin = m.margin;
                     }
                 }
-
-                // A score just below the bar is still a piece when the classification is
-                // settled: see SCORE_SLACK. Bare board tops out around 0.54, so the slack never
-                // reaches background; it only keeps a real piece the search sampled off its peak.
-                boolean occupied = bestCode != null
-                        && (bestScore >= presenceThreshold
-                            || (bestScore >= presenceThreshold - SCORE_SLACK
-                                && bestMargin >= marginThreshold));
-                cells.add(new CellReading(
-                        file,
-                        rank,
-                        occupied ? bestCode : null,
-                        occupied ? bestScore : -bestScore,
-                        occupied ? bestMargin : 0f,
-                        occupied ? (float) (cx + bestDx) : (float) cx,
-                        occupied ? (float) (cy + bestDy) : (float) cy,
-                        occupied ? (float) bestDx : 0f,
-                        occupied ? (float) bestDy : 0f
-                ));
             }
+
+            // A score just below the bar is still a piece when the classification is
+            // settled: see SCORE_SLACK. Bare board tops out around 0.54, so the slack never
+            // reaches background; it only keeps a real piece the search sampled off its peak.
+            boolean occupied = bestCode != null
+                    && (bestScore >= presenceThreshold
+                        || (bestScore >= presenceThreshold - SCORE_SLACK
+                            && bestMargin >= marginThreshold));
+            cells[rank * 9 + file] = new CellReading(
+                    file,
+                    rank,
+                    occupied ? bestCode : null,
+                    occupied ? bestScore : -bestScore,
+                    occupied ? bestMargin : 0f,
+                    occupied ? (float) (cx + bestDx) : (float) cx,
+                    occupied ? (float) (cy + bestDy) : (float) cy,
+                    occupied ? (float) bestDx : 0f,
+                    occupied ? (float) bestDy : 0f
+            );
         }
-        return new BoardReading(cells, g, redSideToMove, 0f, new ArrayList<CellReading>(), flipped);
+    }
+
+    /** Run the tasks on the pool, blocking until every one is done and rethrowing a failure. */
+    private void await(List<Callable<Void>> tasks, String what) {
+        try {
+            for (Future<Void> f : POOL.invokeAll(tasks)) {
+                f.get();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(what + " interrupted", e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            throw new RuntimeException(cause);
+        }
     }
 
     /**
@@ -499,10 +581,14 @@ public class BoardRecogniser {
      */
     private void recoverPickedUp(Mat src, BoardReading reading) {
         BoardGeometry g = reading.geometry;
-        ensureBuffers();
         int baseW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
         int baseH = clampWindow((int) Math.round(CANON * (g.stepY / REFERENCE.stepY)));
         List<CellReading> cells = reading.cells;
+
+        // The expensive probe is only worth running on the squares that passed the contrast
+        // probe but stayed empty. On a board with nothing held this list is empty, or holds
+        // the one intersection a strong background happens to light up.
+        List<Integer> todo = new ArrayList<>();
         for (int i = 0; i < cells.size(); i++) {
             CellReading cell = cells.get(i);
             if (cell.code != null) {
@@ -514,21 +600,64 @@ public class BoardRecogniser {
                     (int) Math.round(cy - baseH / 2.0), baseW, baseH) < contrastThreshold) {
                 continue;
             }
-            CellReading lifted = probePickedUp(src, g, cell);
-            if (lifted != null) {
-                cells.set(i, lifted);
+            todo.add(i);
+        }
+        if (todo.isEmpty()) {
+            return;
+        }
+        CellReading[] lifted = new CellReading[todo.size()];
+        if (POOL == null || todo.size() == 1) {
+            Scratch sc = SCRATCH.get();
+            for (int k = 0; k < todo.size(); k++) {
+                lifted[k] = probePickedUp(src, g, cells.get(todo.get(k)), sc);
+            }
+        } else {
+            List<Callable<Void>> tasks = new ArrayList<>(todo.size());
+            for (int k = 0; k < todo.size(); k++) {
+                final int idx = k;
+                tasks.add(() -> {
+                    lifted[idx] = probePickedUp(src, g, cells.get(todo.get(idx)), SCRATCH.get());
+                    return null;
+                });
+            }
+            await(tasks, "recovery");
+        }
+        for (int k = 0; k < todo.size(); k++) {
+            if (lifted[k] != null) {
+                cells.set(todo.get(k), lifted[k]);
             }
         }
     }
 
-    private CellReading probePickedUp(Mat src, BoardGeometry g, CellReading empty) {
-        // Enlarging the crop window by `scale` before resizing back to CANON is what matches a
-        // piece drawn that many times larger: the templates are fixed-size 96 px cuts.
+    private CellReading probePickedUp(Mat src, BoardGeometry g, CellReading empty, Scratch sc) {
         int baseW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
         int baseH = clampWindow((int) Math.round(CANON * (g.stepY / REFERENCE.stepY)));
+        double unitX = baseW / (double) CANON;
+        double unitY = baseH / (double) CANON;
         String bestCode = null;
         float bestScore = -2f;
         float bestMargin = 0f;
+
+        // A selected (or last-moved) piece keeps its size but is drawn lifted a little. The fine
+        // pass only probes +/-2 px, and the held-piece pyramid below starts at 1.08x and a
+        // 0.10-step lift, so a selected piece falls between the two: measured, the selected 車
+        // in miss1.png scores 0.47 at the lattice and 0.84 (margin 0.52) at (-6, -6) px.
+        for (double dy : SELECTED_OFFSETS) {
+            for (double dx : SELECTED_OFFSETS) {
+                int sx = (int) Math.round(g.centreX(empty.file) + dx * unitX - baseW / 2.0);
+                int sy = (int) Math.round(g.centreY(empty.rank) + dy * unitY - baseH / 2.0);
+                Match m = scoreWindow(src, sx, sy, baseW, baseH, sc);
+                if (m != null && m.score > bestScore) {
+                    bestScore = m.score;
+                    bestCode = m.code;
+                    bestMargin = m.margin;
+                }
+            }
+        }
+
+        // The piece held under the finger is drawn enlarged and lifted: enlarging the crop window
+        // by `scale` before resizing back to CANON is what matches a piece drawn that many times
+        // larger, because the templates are fixed-size 96 px cuts.
         for (float scale : PICKED_UP_SCALES) {
             int w = clampWindow(Math.round(baseW * scale));
             int h = clampWindow(Math.round(baseH * scale));
@@ -536,13 +665,8 @@ public class BoardRecogniser {
                 for (double fx : PICKED_UP_DX) {
                     int sx = (int) Math.round(g.centreX(empty.file) + fx * g.stepX - w / 2.0);
                     int sy = (int) Math.round(g.centreY(empty.rank) + fy * g.stepY - h / 2.0);
-                    if (!copyWindow(src, sx, sy, w, h, window)) {
-                        continue;
-                    }
-                    Imgproc.resize(window, shrunk, new Size(CANON, CANON));
-                    readPixels(shrunk);
-                    Match m = classify(templates);
-                    if (m.score > bestScore) {
+                    Match m = scoreWindow(src, sx, sy, w, h, sc);
+                    if (m != null && m.score > bestScore) {
                         bestScore = m.score;
                         bestCode = m.code;
                         bestMargin = m.margin;
@@ -558,6 +682,16 @@ public class BoardRecogniser {
                 (float) g.centreX(empty.file), (float) g.centreY(empty.rank), 0f, 0f);
     }
 
+    /** Crop one window and score it, or null when the crop falls outside the frame. */
+    private Match scoreWindow(Mat src, int sx, int sy, int w, int h, Scratch sc) {
+        if (!copyWindow(src, sx, sy, w, h, sc.window)) {
+            return null;
+        }
+        Imgproc.resize(sc.window, sc.shrunk, new Size(CANON, CANON));
+        readPixels(sc.shrunk, sc);
+        return classify(templates, sc);
+    }
+
     /** The winner of one scoring pass: best template, its score, and its lead over the best
      *  template of a different piece type. */
     private static final class Match {
@@ -566,32 +700,57 @@ public class BoardRecogniser {
         float margin = 0f;
     }
 
-    /** Score the current {@link #pix} crop against every template in {@code set}. */
-    private Match classify(List<Tpl> set) {
+    /** Score the current {@link Scratch#pix} crop against every template in {@code set}. */
+    private Match classify(List<Tpl> set, Scratch sc) {
+        // The crop's masked mean and norm do not depend on the template, so they are computed
+        // once here instead of once per template inside score().
+        prepareCrop(sc);
         Match m = new Match();
         float runnerUp = -2f;
         for (Tpl t : set) {
-            float s = score(t);
-            if (s > m.score) {
+            float value = score(t, sc);
+            if (value > m.score) {
                 if (!t.code.equals(m.code) && m.score > runnerUp) {
                     runnerUp = m.score;
                 }
-                m.score = s;
+                m.score = value;
                 m.code = t.code;
-            } else if (!t.code.equals(m.code) && s > runnerUp) {
-                runnerUp = s;
+            } else if (!t.code.equals(m.code) && value > runnerUp) {
+                runnerUp = value;
             }
         }
         m.margin = runnerUp < -1f ? m.score : m.score - runnerUp;
         return m;
     }
 
-    private void ensureBuffers() {
-        if (window == null) {
-            window = new Mat();
-            shrunk = new Mat();
-            pix = new byte[CANON * CANON * 3];
+    /**
+     * Remove the masked mean from the current crop (stored in {@link Scratch#centred}) and
+     * record its weighted energy. Both are properties of the crop alone, so this runs once per
+     * offset rather than once per template.
+     */
+    private void prepareCrop(Scratch sc) {
+        byte[] p = sc.pix;
+        float mb = 0f;
+        for (int i = 0; i < maskIdx.length; i++) {
+            int k = maskIdx[i];
+            float w = maskWeights[i];
+            mb += w * ((p[k * 3] & 0xFF) + (p[k * 3 + 1] & 0xFF) + (p[k * 3 + 2] & 0xFF));
         }
+        mb /= maskWeightSum * 3f;
+        float da = 0f;
+        float[] c = sc.centred;
+        for (int i = 0; i < maskIdx.length; i++) {
+            int k = maskIdx[i];
+            float w = maskWeights[i];
+            float ab = (p[k * 3] & 0xFF) - mb;
+            float ag = (p[k * 3 + 1] & 0xFF) - mb;
+            float ar = (p[k * 3 + 2] & 0xFF) - mb;
+            c[k * 3] = ab;
+            c[k * 3 + 1] = ag;
+            c[k * 3 + 2] = ar;
+            da += w * (ab * ab + ag * ag + ar * ar);
+        }
+        sc.da = da;
     }
 
     /** Copy a winW x winH window, clamped to the frame; false if the crop is empty. */
@@ -611,15 +770,16 @@ public class BoardRecogniser {
         return Math.max(MIN_WINDOW, Math.min(MAX_WINDOW, v));
     }
 
-    private void readPixels(Mat m) {
+    private void readPixels(Mat m, Scratch sc) {
         int ch = m.channels();
         byte[] buf = new byte[CANON * CANON * ch];
         m.get(0, 0, buf);
+        byte[] p = sc.pix;
         int o = 0;
         for (int k = 0; k < CANON * CANON; k++) {
-            pix[o++] = buf[k * ch];
-            pix[o++] = buf[k * ch + 1];
-            pix[o++] = buf[k * ch + 2];
+            p[o++] = buf[k * ch];
+            p[o++] = buf[k * ch + 1];
+            p[o++] = buf[k * ch + 2];
         }
     }
 
@@ -659,30 +819,18 @@ public class BoardRecogniser {
         return acc / 3f;
     }
 
-    /** Masked NCC of the current crop against one template. */
-    private float score(Tpl t) {
-        float mb = 0f;
-        for (int i = 0; i < maskIdx.length; i++) {
-            int p = maskIdx[i];
-            float w = maskWeights[i];
-            mb += w * ((pix[p * 3] & 0xFF) + (pix[p * 3 + 1] & 0xFF) + (pix[p * 3 + 2] & 0xFF));
-        }
-        mb /= maskWeightSum * 3f;
+    /** Masked NCC of the prepared crop against one template. */
+    private float score(Tpl t, Scratch sc) {
+        float[] c = sc.centred;
         float num = 0f;
-        float da = 0f;
         for (int i = 0; i < maskIdx.length; i++) {
             int p = maskIdx[i];
             float w = maskWeights[i];
-            float ab = (pix[p * 3] & 0xFF) - mb;
-            float ag = (pix[p * 3 + 1] & 0xFF) - mb;
-            float ar = (pix[p * 3 + 2] & 0xFF) - mb;
-            float cb = t.centred[p * 3];
-            float cg = t.centred[p * 3 + 1];
-            float cr = t.centred[p * 3 + 2];
-            num += w * (ab * cb + ag * cg + ar * cr);
-            da += w * (ab * ab + ag * ag + ar * ar);
+            num += w * (c[p * 3] * t.centred[p * 3]
+                    + c[p * 3 + 1] * t.centred[p * 3 + 1]
+                    + c[p * 3 + 2] * t.centred[p * 3 + 2]);
         }
-        float den = (float) Math.sqrt((double) da * (double) (t.norm * t.norm)) + 1e-6f;
+        float den = (float) Math.sqrt((double) sc.da * (double) (t.norm * t.norm)) + 1e-6f;
         return num / den;
     }
 
@@ -736,6 +884,14 @@ public class BoardRecogniser {
     private static final double[] PICKED_UP_DX = {-0.12, -0.06, 0.0, 0.06, 0.12};
     /** Vertical probe offsets for a held piece; negative is towards the top of the screen. */
     private static final double[] PICKED_UP_DY = {-0.30, -0.26, -0.22, -0.18, -0.14, -0.10};
+    /**
+     * Pixel offsets, at the reference 96 px scale, probed for a piece the game has drawn
+     * *selected* (or last moved): unlike the held piece above it keeps its size, but it is
+     * lifted a little and the correlation peak is narrow, so the +/-2 px fine search steps over
+     * it. Three-pixel steps reach the peak at every scale of screen without making the fallback
+     * much wider than the held-piece pyramid it runs beside.
+     */
+    private static final double[] SELECTED_OFFSETS = {-9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0};
     /**
      * How far a match may fall short of {@link #presenceThreshold} and still count, provided the
      * winner leads the best other piece type by at least {@link #marginThreshold}. Empty board
