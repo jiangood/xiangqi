@@ -1,0 +1,96 @@
+# AGENTS.md
+
+Android app that reads a Xiangqi board out of a screenshot and asks the bundled Pikafish engine
+for the best move. Java only (ported off Kotlin; a few comments still say "Kotlin"). `README.md`
+is the deep, mostly-Chinese reference — this file is the short version an agent needs.
+
+## Commands
+
+Run from the repo root with the Gradle wrapper.
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :verify:test   # full test gate (CI runs this before building)
+.\gradlew.bat :app:assembleDebug                    # debug APK -> app\build\outputs\apk\debug\xiangqi-<version>-debug.apk
+.\gradlew.bat :app:installDebug                     # install on a connected device
+```
+
+- One verify test / one screenshot:
+  `.\gradlew.bat :verify:test --tests "verify.SingleShotTest" -Pshot="残局.jpg"`
+- Tests read fixtures relative to the repo root; the `:verify` test task sets its working dir there.
+- On a non-UTF-8 shell (Linux CI) set `LANG=C.UTF-8 LC_ALL=C.UTF-8`, otherwise the JVM cannot open
+  the Chinese filenames under `references/`.
+
+## Layout
+
+- `app/` — the Android app; all Java under `app/src/main/java/com/happy/xiangqi/`.
+  - `vision/` — OpenCV template recognition (`BoardRecogniser`, `BoardGeometry`, `BoardReading`).
+    Intentionally uses no Android types so `:verify` can reuse it.
+  - `engine/` — board/move model, Chinese notation, and `PikafishEngine`, which execs
+    `nativeLibraryDir/libpikafish.so` as a child process.
+- `verify/` — plain-JVM module (no Android SDK). `verify/build.gradle.kts` points its source set at
+  the app's `vision` and `engine` packages and excludes the Android-only `AndroidTemplateSource`,
+  `BoardRenderer`, `PikafishEngine`. **A recognition change is exercised by `:verify:test` with no
+  copy step.** Shared test plumbing is in `verify/src/test/java/verify/Fixtures.java` (templates off
+  disk, decoding, legality rules, ASCII grid); overlay drawing is `Overlay.java`.
+- `tools/` — standalone Python analysis/reference scripts (`extract_templates.py`, `ref_engine.py`,
+  `fit_grid.py`, ...). Not part of the Gradle build.
+- `app/src/main/assets/` — 32 piece templates + `templates.json`, and the ~50 MB `engine/pikafish.nnue`.
+
+## `references/`: screenshots and their FEN sidecars
+
+- Every real-device screenshot belongs in `references/`.
+- A capture whose position is known gets a **sidecar** text file with the same base name
+  (`开局.jpg` -> `开局.txt`, `picked_up_pawn.png` -> `picked_up_pawn.txt`,
+  `level6.png` -> `level6.txt`), in exactly this shape:
+  1. line 1 — the FEN (the form `BoardReading.toFen()` emits),
+  2. line 2 — blank,
+  3. lines 3–12 — the position as text, black's back rank (rank 0) first: a rank number
+     right-aligned in two columns, then nine space-separated glyphs. A piece is its Chinese
+     character; an empty point is the **full-width** `．` (U+FF0E). Both are two display columns,
+     so the grid stays aligned in a monospace CJK font (an ASCII `.` does not).
+- `verify/src/test/java/verify/ReferenceSidecarTest.java` walks **every** `references/*.txt`, checks
+  that shape, checks the text board agrees with line 1, then recognises the same-named image and
+  requires the reading to agree too. On a mismatch it writes `<name>.actual.txt` (git-ignored) for
+  diffing. Drop in an image + sidecar and it is covered — do not hard-code the FEN in a test.
+- `Fixtures.references()` batch-scans only `references/*.jpg` (opening + endgame) and auto-picks
+  orientation. The held-piece `.png` captures are read individually by `RealRecognitionTest`; `.txt`
+  sidecars never enter the batch because they are not `.jpg`.
+- `:verify:test` also regenerates `references/annotated/*.png`, the by-eye overlay.
+
+## Recognition gotchas
+
+- The accept/reject call is the **margin** between the winning template and the best rival piece
+  type (`BoardRecogniser.marginThreshold = 0.12`), not the raw correlation. A 0.59 match can be a
+  confident piece; see README for the measurements.
+- A square counts as occupied if `score >= presenceThreshold`, or if it is within `SCORE_SLACK`
+  (0.05) below the bar **and** wins by `marginThreshold`. Bare board tops out near 0.54 and a real
+  piece near 0.75, so the slack cannot reach background; it recovers a piece the coarse offset grid
+  sampled just off its peak (`level6.png`'s black 将 scored 0.598).
+- Desktop OpenCV decodes **BGR**; Android's `Utils.bitmapToMat` on an ARGB_8888 bitmap yields
+  **RGBA**. The masked inner product is not channel-invariant. `ChannelOrderTest` feeds the Android
+  order and requires identical readings — don't assume the channel sum saves you.
+- Templates are 96 px cuts from a 1080-wide reference; the crop window must scale with the board
+  step. Recognition has to survive 720–1440 px widths (`readsTheSamePositionAtTheScalesScreensUse`).
+- Orientation is decided only by the confinement rule (general/advisors stay in the palace,
+  elephants can't cross the river); chariots/cannons/pawns may be anywhere. There is no manual
+  orientation switch, on purpose.
+- Glyph rendering has one table (`BoardRenderer.glyph`, mirrored in `Overlay.glyph`). Reuse it.
+
+## Packaging and engine gotchas
+
+- `versionCode` / `versionName` live in `app/build.gradle.kts`; the APK filename is derived from
+  `versionName`.
+- `packaging.jniLibs.useLegacyPackaging = true` is required. `PikafishEngine` execs
+  `nativeLibraryDir/libpikafish.so`; AGP's default in-APK packaging leaves that directory empty and
+  analysis reports 「引擎文件缺失」.
+- Only `arm64-v8a` ships (`ndk.abiFilters`). A stale `jniLibs/x86_64/libpikafish.so` is in the tree
+  but filtered out; there is no x86_64 emulator support.
+- `libpikafish.so` and `pikafish.nnue` are a matched pair from one Pikafish release; swapping the
+  network is rejected ("Network evaluation parameters compatible with the engine must be
+  available"). The on-device cache is keyed on the network **SHA-256**, not its length.
+- `lint` is intentionally disabled; don't re-enable it to "fix" the build.
+
+## CI
+
+`.github/workflows/ci.yml` runs on push to `main`, on PRs, and manually: tests first
+(`:app:testDebugUnitTest :verify:test`), then `:app:assembleDebug`, then uploads the debug APK.

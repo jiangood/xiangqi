@@ -463,7 +463,13 @@ public class BoardRecogniser {
                     }
                 }
 
-                boolean occupied = bestCode != null && bestScore >= presenceThreshold;
+                // A score just below the bar is still a piece when the classification is
+                // settled: see SCORE_SLACK. Bare board tops out around 0.54, so the slack never
+                // reaches background; it only keeps a real piece the search sampled off its peak.
+                boolean occupied = bestCode != null
+                        && (bestScore >= presenceThreshold
+                            || (bestScore >= presenceThreshold - SCORE_SLACK
+                                && bestMargin >= marginThreshold));
                 cells.add(new CellReading(
                         file,
                         rank,
@@ -544,7 +550,7 @@ public class BoardRecogniser {
                 }
             }
         }
-        if (bestCode == null || bestScore < presenceThreshold - PICKED_UP_SCORE_SLACK
+        if (bestCode == null || bestScore < presenceThreshold - SCORE_SLACK
                 || bestMargin < marginThreshold) {
             return null;
         }
@@ -731,11 +737,13 @@ public class BoardRecogniser {
     /** Vertical probe offsets for a held piece; negative is towards the top of the screen. */
     private static final double[] PICKED_UP_DY = {-0.30, -0.26, -0.22, -0.18, -0.14, -0.10};
     /**
-     * How far a held piece may fall short of {@link #presenceThreshold}. The picked-up sprite is
-     * a different drawing (scaled, no cast shadow), so it correlates a touch lower than the
-     * resting sprite of the same piece — measured 0.619 for a held 帥 against a 0.62 bar — while
-     * its margin over other piece types stays healthy. The margin test below is what keeps an
-     * empty square from being invented.
+     * How far a match may fall short of {@link #presenceThreshold} and still count, provided the
+     * winner leads the best other piece type by at least {@link #marginThreshold}. Empty board
+     * tops out near 0.54 and a real piece near 0.75, so a score in between that is also a clean
+     * classification is a piece, not background. Two things land there: a held piece, whose
+     * sprite the game draws differently (scaled, no cast shadow — measured 0.619 for a held 帥),
+     * and a resting piece the coarse offset grid sampled just off a sharp correlation peak
+     * before the lattice could be refit.
      */
-    private static final float PICKED_UP_SCORE_SLACK = 0.05f;
+    private static final float SCORE_SLACK = 0.05f;
 }
