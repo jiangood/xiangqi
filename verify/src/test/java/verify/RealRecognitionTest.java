@@ -22,6 +22,7 @@ import org.opencv.core.Size;
 import org.opencv.imgcodecs.Imgcodecs;
 import org.opencv.imgproc.Imgproc;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -172,6 +173,36 @@ public class RealRecognitionTest {
         } finally {
             original.release();
         }
+    }
+
+    /**
+     * Real device captures taken with the player holding a piece: the game draws the selected
+     * piece scaled up and lifted above its square. The board-scale pass alone missed it, so the
+     * position came back one piece short. Both captures show the same position — black 車 on
+     * 4/0, black 将 on 3/1, red 兵 on 5/1, red 帥 on 5/9 — differing only in which piece is held.
+     */
+    @Test
+    public void heldPawnOnARealDeviceCaptureIsStillRead() {
+        assertHeldCapture("picked_up_pawn.png", 5, 1, "r_bing");
+    }
+
+    /** The capture that reproduced "未找到红帅": the player is holding the red general. */
+    @Test
+    public void heldGeneralOnARealDeviceCaptureIsStillRead() {
+        assertHeldCapture("picked_up_general.png", 5, 9, "r_jiang");
+    }
+
+    private void assertHeldCapture(String name, int file, int rank, String code) {
+        File capture = new File(Fixtures.referencesDir(), name);
+        assertTrue("missing device capture " + capture, capture.isFile());
+        Fixtures.Reference ref = Fixtures.readCapture(capture, rec(), false, BoardGeometry.DEFAULT);
+        CellReading held = Fixtures.cellAt(ref.reading, file, rank);
+        assertNotNull(name + ": held piece on file " + file + " rank " + rank, held);
+        assertEquals(name + ": held piece", code, held.code);
+        assertEquals(name + ": piece count", 4, ref.pieceCount());
+        assertEquals(name + ": FEN", "4r4/3k1P3/9/9/9/9/9/9/9/5K3", ref.board());
+        assertTrue(name + ": " + Fixtures.problems(ref.reading),
+                Fixtures.problems(ref.reading).isEmpty());
     }
 
     /** Sensor noise must not turn bare intersections into phantom pieces. */

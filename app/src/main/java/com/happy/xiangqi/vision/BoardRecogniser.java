@@ -314,6 +314,9 @@ public class BoardRecogniser {
                 }
                 iter++;
             }
+            // A piece held under the player's finger is drawn scaled and lifted; give those
+            // squares a second, wider look before deciding they are empty.
+            recoverPickedUp(source, reading);
             List<CellReading> occ = new ArrayList<>();
             float sum = 0f;
             for (CellReading cell : reading.cells) {
@@ -449,27 +452,13 @@ public class BoardRecogniser {
                         readPixels(small);
                         // Best template, plus the best template of a *different* piece type: the
                         // gap between the two is what says whether the class is settled.
-                        float lb = -2f;
-                        String lc = null;
-                        float lo = -2f;
-                        for (Tpl t : set) {
-                            float s = score(t);
-                            if (s > lb) {
-                                if (!t.code.equals(lc) && lb > lo) {
-                                    lo = lb;
-                                }
-                                lb = s;
-                                lc = t.code;
-                            } else if (!t.code.equals(lc) && s > lo) {
-                                lo = s;
-                            }
-                        }
-                        if (lb > bestScore) {
-                            bestScore = lb;
-                            bestCode = lc;
+                        Match m = classify(set);
+                        if (m.score > bestScore) {
+                            bestScore = m.score;
+                            bestCode = m.code;
                             bestDx = dx * offsetScaleX;
                             bestDy = dy * offsetScaleY;
-                            bestMargin = lo < -1f ? lb : lb - lo;
+                            bestMargin = m.margin;
                         }
                     }
                 }
@@ -489,6 +478,106 @@ public class BoardRecogniser {
             }
         }
         return new BoardReading(cells, g, redSideToMove, 0f, new ArrayList<CellReading>(), flipped);
+    }
+
+    /**
+     * Second chance for the piece the player is holding. The game renders a selected piece
+     * scaled up and lifted above its square, so the board-scale window and the small
+     * {@link #COARSE_OFFSETS} miss it and the square reads as empty — if the piece was the
+     * general, {@link BoardValidator} then reports "未找到红帅". Retry only the squares that
+     * passed the contrast probe but stayed empty, over a small pyramid of scales and a wider
+     * upward offset. On a board with nothing held this does no work.
+     *
+     * <p>The recovered cell keeps the square's own centre rather than the lifted position, so
+     * the lattice refit (already done) and the overlays are unaffected.
+     */
+    private void recoverPickedUp(Mat src, BoardReading reading) {
+        BoardGeometry g = reading.geometry;
+        ensureBuffers();
+        int baseW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
+        int baseH = clampWindow((int) Math.round(CANON * (g.stepY / REFERENCE.stepY)));
+        List<CellReading> cells = reading.cells;
+        for (int i = 0; i < cells.size(); i++) {
+            CellReading cell = cells.get(i);
+            if (cell.code != null) {
+                continue;
+            }
+            double cx = g.centreX(cell.file);
+            double cy = g.centreY(cell.rank);
+            if (contrast(src, (int) Math.round(cx - baseW / 2.0),
+                    (int) Math.round(cy - baseH / 2.0), baseW, baseH) < contrastThreshold) {
+                continue;
+            }
+            CellReading lifted = probePickedUp(src, g, cell);
+            if (lifted != null) {
+                cells.set(i, lifted);
+            }
+        }
+    }
+
+    private CellReading probePickedUp(Mat src, BoardGeometry g, CellReading empty) {
+        // Enlarging the crop window by `scale` before resizing back to CANON is what matches a
+        // piece drawn that many times larger: the templates are fixed-size 96 px cuts.
+        int baseW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
+        int baseH = clampWindow((int) Math.round(CANON * (g.stepY / REFERENCE.stepY)));
+        String bestCode = null;
+        float bestScore = -2f;
+        float bestMargin = 0f;
+        for (float scale : PICKED_UP_SCALES) {
+            int w = clampWindow(Math.round(baseW * scale));
+            int h = clampWindow(Math.round(baseH * scale));
+            for (double fy : PICKED_UP_DY) {
+                for (double fx : PICKED_UP_DX) {
+                    int sx = (int) Math.round(g.centreX(empty.file) + fx * g.stepX - w / 2.0);
+                    int sy = (int) Math.round(g.centreY(empty.rank) + fy * g.stepY - h / 2.0);
+                    if (!copyWindow(src, sx, sy, w, h, window)) {
+                        continue;
+                    }
+                    Imgproc.resize(window, shrunk, new Size(CANON, CANON));
+                    readPixels(shrunk);
+                    Match m = classify(templates);
+                    if (m.score > bestScore) {
+                        bestScore = m.score;
+                        bestCode = m.code;
+                        bestMargin = m.margin;
+                    }
+                }
+            }
+        }
+        if (bestCode == null || bestScore < presenceThreshold - PICKED_UP_SCORE_SLACK
+                || bestMargin < marginThreshold) {
+            return null;
+        }
+        return new CellReading(empty.file, empty.rank, bestCode, bestScore, bestMargin,
+                (float) g.centreX(empty.file), (float) g.centreY(empty.rank), 0f, 0f);
+    }
+
+    /** The winner of one scoring pass: best template, its score, and its lead over the best
+     *  template of a different piece type. */
+    private static final class Match {
+        String code;
+        float score = -2f;
+        float margin = 0f;
+    }
+
+    /** Score the current {@link #pix} crop against every template in {@code set}. */
+    private Match classify(List<Tpl> set) {
+        Match m = new Match();
+        float runnerUp = -2f;
+        for (Tpl t : set) {
+            float s = score(t);
+            if (s > m.score) {
+                if (!t.code.equals(m.code) && m.score > runnerUp) {
+                    runnerUp = m.score;
+                }
+                m.score = s;
+                m.code = t.code;
+            } else if (!t.code.equals(m.code) && s > runnerUp) {
+                runnerUp = s;
+            }
+        }
+        m.margin = runnerUp < -1f ? m.score : m.score - runnerUp;
+        return m;
     }
 
     private void ensureBuffers() {
@@ -628,4 +717,25 @@ public class BoardRecogniser {
 
     /** Offsets (px) probed once the lattice has been refitted. */
     public static final double[] FINE_OFFSETS = {-2.0, 0.0, 2.0};
+
+    /**
+     * Search lattice for the piece the player is holding, which the game draws larger and
+     * lifted above its square. The board-scale window plus the small offsets above then miss
+     * it, and the square reads as empty. Scales and offsets are relative to the board so they
+     * hold at every resolution; the offsets stay well under half a step, so a lifted
+     * neighbouring piece cannot be pulled into an empty square. See {@link #recoverPickedUp}.
+     */
+    private static final float[] PICKED_UP_SCALES = {1.08f, 1.12f, 1.16f, 1.20f, 1.24f};
+    /** Horizontal probe offsets for a held piece, as a fraction of a file. */
+    private static final double[] PICKED_UP_DX = {-0.12, -0.06, 0.0, 0.06, 0.12};
+    /** Vertical probe offsets for a held piece; negative is towards the top of the screen. */
+    private static final double[] PICKED_UP_DY = {-0.30, -0.26, -0.22, -0.18, -0.14, -0.10};
+    /**
+     * How far a held piece may fall short of {@link #presenceThreshold}. The picked-up sprite is
+     * a different drawing (scaled, no cast shadow), so it correlates a touch lower than the
+     * resting sprite of the same piece — measured 0.619 for a held 帥 against a 0.62 bar — while
+     * its margin over other piece types stays healthy. The margin test below is what keeps an
+     * empty square from being invented.
+     */
+    private static final float PICKED_UP_SCORE_SLACK = 0.05f;
 }

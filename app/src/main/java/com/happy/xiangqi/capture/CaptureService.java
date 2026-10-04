@@ -35,7 +35,9 @@ import com.happy.xiangqi.ui.MainActivity;
 import com.happy.xiangqi.vision.AndroidTemplateSource;
 import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRecogniser;
+import com.happy.xiangqi.vision.BoardRenderer;
 import com.happy.xiangqi.vision.BoardValidator;
+import com.happy.xiangqi.vision.CellReading;
 
 import org.opencv.core.Mat;
 
@@ -265,14 +267,7 @@ public class CaptureService extends Service {
         Advisor.publishReading(reading);
 
         StringBuilder body = new StringBuilder();
-        body.append("FEN: ").append(reading.toFen().split(" ")[0])
-                .append("\n置信度: ")
-                .append(String.format(java.util.Locale.US, "%.3f", reading.confidence))
-                .append("   翻转: ").append(reading.flipped ? "是" : "否")
-                .append("\n格点: ").append(Math.round(reading.geometry.originX)).append(",")
-                .append(Math.round(reading.geometry.originY))
-                .append("  步长: ").append(Math.round(reading.geometry.stepX)).append("×")
-                .append(Math.round(reading.geometry.stepY));
+        body.append(boardText(reading));
 
         List<String> problems = validate(reading);
         if (!problems.isEmpty()) {
@@ -300,6 +295,28 @@ public class CaptureService extends Service {
             overlay.showDetail("识图成功（未调用引擎）", body.toString(), 0xFF6BCB77);
             overlay.showBubble("识图成功");
         }
+    }
+
+    /**
+     * The recognised board as a 9x10 text grid, top row first (rank 0 = top of the screenshot),
+     * with each piece written as its game glyph and empty intersections as "·". Rank order
+     * matches the screen, so the grid can be checked against the capture at a glance.
+     */
+    private String boardText(BoardReading reading) {
+        StringBuilder sb = new StringBuilder();
+        for (int rank = 0; rank < 10; rank++) {
+            if (rank > 0) {
+                sb.append('\n');
+            }
+            for (int file = 0; file < 9; file++) {
+                if (file > 0) {
+                    sb.append(' ');
+                }
+                CellReading cell = reading.pieceAt(file, rank);
+                sb.append(cell == null || cell.code == null ? "·" : BoardRenderer.glyph(cell.code));
+            }
+        }
+        return sb.toString();
     }
 
     private void runPipeline() {
