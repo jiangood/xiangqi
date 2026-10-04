@@ -22,6 +22,7 @@ import org.opencv.core.Size;
 import org.opencv.imgcodecs.Imgcodecs;
 import org.opencv.imgproc.Imgproc;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -172,6 +173,27 @@ public class RealRecognitionTest {
         } finally {
             original.release();
         }
+    }
+
+    /**
+     * A real device capture taken with the player holding the red pawn: the game draws a
+     * selected piece scaled up and lifted above its square. The board-scale pass alone missed
+     * it, so the position came back one pawn short — and with the general held,
+     * {@code BoardValidator} reported "未找到红帅". Ground truth on file 5 rank 1 is the red
+     * pawn, with black 車 on 4/0, black 将 on 3/1 and red 帥 on 5/9.
+     */
+    @Test
+    public void heldPieceOnARealDeviceCaptureIsStillRead() {
+        File file = new File(Fixtures.referencesDir(), "picked_up_pawn.png");
+        assertTrue("missing device capture " + file, file.isFile());
+        Fixtures.Reference ref = Fixtures.readCapture(file, rec(), false, BoardGeometry.DEFAULT);
+        CellReading pawn = Fixtures.cellAt(ref.reading, 5, 1);
+        assertNotNull("held red pawn on file 5 rank 1", pawn);
+        assertEquals("held red pawn", "r_bing", pawn.code);
+        assertEquals("piece count", 4, ref.pieceCount());
+        assertEquals("FEN", "4r4/3k1P3/9/9/9/9/9/9/9/5K3", ref.board());
+        assertTrue("problems: " + Fixtures.problems(ref.reading),
+                Fixtures.problems(ref.reading).isEmpty());
     }
 
     /** Sensor noise must not turn bare intersections into phantom pieces. */
