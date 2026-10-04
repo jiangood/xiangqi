@@ -21,3 +21,8 @@ circles.npy
 # ./gradlew :app:assembleRelease; the zip is a downloaded Pikafish package.
 /*.apk
 /*.zip
+
+# Machine-specific wireless-debug notes and on-device debug captures.
+/adb.txt
+/screen_live.png
+/app_capture.png

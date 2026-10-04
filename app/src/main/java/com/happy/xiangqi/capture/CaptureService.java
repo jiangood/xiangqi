@@ -240,6 +240,14 @@ public class CaptureService extends Service {
         List<String> problems = validate(reading);
         if (!problems.isEmpty()) {
             Log.w(TAG, "recognition problems: " + problems);
+            // Recognition can come back wrong on a frame that was caught mid-animation, or
+            // handed over with red and blue swapped: red pieces then read as missing, and the
+            // first problem reported is 未找到红帅. Keep the exact frame and what was read,
+            // so the next occurrence can be diagnosed instead of guessed at.
+            Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
+                    + " conf=" + reading.confidence + " flipped=" + reading.flipped
+                    + " geo=" + reading.geometry);
+            dumpFrame(bmp);
             // Say which check failed rather than a bare "可能有误": the message is the only
             // clue the user has about whether to recalibrate, re-shoot or check the board.
             if (overlay != null) {
@@ -278,6 +286,24 @@ public class CaptureService extends Service {
     /** Sanity checks on a recognised board. */
     private List<String> validate(BoardReading r) {
         return BoardValidator.validate(r);
+    }
+
+    /** Save the exact frame the recogniser was handed, so a bad reading can be inspected. */
+    private void dumpFrame(Bitmap bmp) {
+        try {
+            java.io.File dir = getExternalFilesDir(null);
+            if (dir == null) {
+                return;
+            }
+            java.io.File out = new java.io.File(dir, "cap_" + System.currentTimeMillis() + ".png");
+            try (java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
+            }
+            Log.w(TAG, "dumped frame " + bmp.getWidth() + "x" + bmp.getHeight()
+                    + " to " + out.getAbsolutePath());
+        } catch (Exception e) {
+            Log.w(TAG, "dump frame failed", e);
+        }
     }
 
     /** Acquire one image and convert to a bitmap. */
