@@ -32,6 +32,13 @@ import java.util.regex.Pattern;
  * <p>The Kotlin original exposed {@code start} and {@code analyse} as suspend functions;
  * here they are plain blocking calls and the caller is expected to run them off the UI
  * thread.
+ *
+ * <p>A single instance is not safe to drive from several threads at once: the UCI stream is
+ * request/response, so two searches would interleave their commands and read each other's
+ * output. The lifecycle methods are therefore synchronized on the instance; {@link #close()}
+ * waits for an in-flight search (bounded by its {@code movetime}) before tearing the process
+ * down, so a teardown on another thread can no longer null the streams out from under a search.
+ * Auto-advice searches almost continuously, which is exactly when that race used to fire.
  */
 public class PikafishEngine {
 
@@ -78,7 +85,7 @@ public class PikafishEngine {
         start(threads, 64);
     }
 
-    public void start(int threads, int hashMb) {
+    public synchronized void start(int threads, int hashMb) {
         File binary = new File(context.getApplicationInfo().nativeLibraryDir, BINARY_NAME);
         if (!binary.exists()) {
             throw new IllegalStateException(
@@ -250,7 +257,7 @@ public class PikafishEngine {
      * Search {@code fen}. If {@code moves} is non-empty only those root moves are considered
      * (used to rule out a repetition of the game just played).
      */
-    public Analysis analyse(String fen, long timeMs, int maxDepth, List<String> moves) {
+    public synchronized Analysis analyse(String fen, long timeMs, int maxDepth, List<String> moves) {
         long t0 = System.currentTimeMillis();
         if (!ready) {
             throw new IllegalStateException("引擎未就绪");
@@ -369,7 +376,7 @@ public class PikafishEngine {
         }
     }
 
-    public void stop() {
+    public synchronized void stop() {
         try {
             if (writer != null) {
                 writer.write("stop\n");
@@ -379,7 +386,7 @@ public class PikafishEngine {
         }
     }
 
-    public void close() {
+    public synchronized void close() {
         try {
             if (writer != null) {
                 writer.write("quit\n");

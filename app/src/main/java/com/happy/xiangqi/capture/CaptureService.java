@@ -71,7 +71,7 @@ public class CaptureService extends Service {
     private MediaProjection projection;
     private VirtualDisplay virtualDisplay;
     private ImageReader imageReader;
-    private PikafishEngine engine;
+    private volatile PikafishEngine engine;
 
     /**
      * One recogniser for the life of the service: building it decodes and resizes all
