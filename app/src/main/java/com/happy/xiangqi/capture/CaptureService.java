@@ -28,6 +28,7 @@ import android.view.WindowManager;
 import androidx.core.app.NotificationCompat;
 
 import com.happy.xiangqi.core.Advisor;
+import com.happy.xiangqi.core.Diagnostics;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
@@ -42,6 +43,7 @@ import com.happy.xiangqi.vision.CellReading;
 
 import org.opencv.core.Mat;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -84,6 +86,16 @@ public class CaptureService extends Service {
     private volatile boolean busy = false;
     private Handler handler;
 
+    /**
+     * The last recommendation, held so the 记错 button can save exactly what was shown: the board
+     * that was read, the engine's answer and raw output, and the frame it was read from. Only the
+     * frame costs anything to keep (~a screen's worth of pixels), and it is recycled when replaced.
+     */
+    private volatile BoardReading lastReading;
+    private volatile Analysis lastAnalysis;
+    private volatile List<String> lastTranscript;
+    private Bitmap lastFrame;
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -96,7 +108,8 @@ public class CaptureService extends Service {
         thread.start();
         handler = new Handler(thread.getLooper());
         startForegroundNotification();
-        overlay = new OverlayController(this, this::onCaptureRequested, this::onRecogniseRequested);
+        overlay = new OverlayController(this, this::onCaptureRequested, this::onRecogniseRequested,
+                this::onWrongRequested);
     }
 
     @Override
@@ -152,10 +165,7 @@ public class CaptureService extends Service {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
 
         try {
-            PikafishEngine e = new PikafishEngine(this);
-            int configured = Advisor.getSettings().getEngineThreads();
-            e.start(configured > 0 ? configured : DEFAULT_THREADS);
-            engine = e;
+            engine = startEngine();
         } catch (Throwable t) {
             Log.e(TAG, "engine failed to start", t);
             if (overlay != null) {
@@ -188,6 +198,80 @@ public class CaptureService extends Service {
             recogniser = new BoardRecogniser(new AndroidTemplateSource(this));
         }
         return recogniser;
+    }
+
+    /** Build and start a fresh engine, or throw with the reason. */
+    private PikafishEngine startEngine() {
+        PikafishEngine e = new PikafishEngine(this);
+        int configured = Advisor.getSettings().getEngineThreads();
+        e.start(configured > 0 ? configured : DEFAULT_THREADS);
+        return e;
+    }
+
+    /**
+     * Search {@code fen}, and if the engine has died, replace it and try once more. A dead search
+     * used to surface as an empty result, indistinguishable from a real "no move"; returning null
+     * here means the engine could not be revived and the caller has already been told.
+     */
+    private Analysis analyseWithRestart(PikafishEngine eng, String fen) {
+        try {
+            return eng.analyse(fen, PikafishEngine.THINK_TIME_MS, 24, MULTI_PV);
+        } catch (RuntimeException first) {
+            Log.w(TAG, "engine search failed, restarting: " + first.getMessage());
+            PikafishEngine fresh;
+            try {
+                PikafishEngine old = engine;
+                engine = null;
+                if (old != null) {
+                    old.close();
+                }
+                fresh = startEngine();
+                engine = fresh;
+            } catch (Throwable t) {
+                Log.e(TAG, "engine restart failed", t);
+                if (overlay != null) {
+                    overlay.showMessage("引擎已退出，请重开悬浮窗");
+                }
+                return null;
+            }
+            try {
+                return fresh.analyse(fen, PikafishEngine.THINK_TIME_MS, 24, MULTI_PV);
+            } catch (RuntimeException second) {
+                Log.e(TAG, "engine search failed again", second);
+                if (overlay != null) {
+                    overlay.showMessage("引擎异常，请重开悬浮窗");
+                }
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Called by the floating 记错 button. Saves the last recommendation the player says was wrong,
+     * with the frame it was read from, so it can be pulled over adb. Nothing is written until this
+     * is tapped.
+     */
+    public void onWrongRequested() {
+        executor.execute(() -> {
+            BoardReading reading = lastReading;
+            Analysis analysis = lastAnalysis;
+            if (reading == null && analysis == null) {
+                if (overlay != null) {
+                    overlay.showMessage("还没有可记的结果，先点「支招」");
+                }
+                return;
+            }
+            StringBuilder reason = new StringBuilder("user-reported wrong move");
+            if (analysis != null && analysis.best != null) {
+                reason.append(": ").append(analysis.best.chinese)
+                        .append(' ').append(analysis.best.uci);
+            }
+            java.io.File saved = Diagnostics.report(this, "overlay-wrong", reason.toString(),
+                    reading, analysis, lastTranscript, lastFrame);
+            if (overlay != null) {
+                overlay.showMessage(saved != null ? "已记录：" + saved.getName() : "记录失败");
+            }
+        });
     }
 
     // --------------------------------------------------------------- pipeline
@@ -278,13 +362,9 @@ public class CaptureService extends Service {
             Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
                     + " conf=" + reading.confidence + " flipped=" + reading.flipped
                     + " geo=" + reading.geometry);
-            java.io.File dump = dumpFrame(bmp);
             body.append("\n问题:");
             for (String p : problems) {
                 body.append("\n· ").append(p);
-            }
-            if (dump != null) {
-                body.append("\n已存帧: ").append(dump.getName());
             }
             if (overlay != null) {
                 overlay.showDetail(body.toString(), 0xFFFF6B6B);
@@ -370,7 +450,6 @@ public class CaptureService extends Service {
             Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
                     + " conf=" + reading.confidence + " flipped=" + reading.flipped
                     + " geo=" + reading.geometry);
-            dumpFrame(bmp);
             // Say which check failed rather than a bare "可能有误": the message is the only
             // clue the user has about whether to recalibrate, re-shoot or check the board.
             if (overlay != null) {
@@ -391,12 +470,21 @@ public class CaptureService extends Service {
         if (overlay != null) {
             overlay.showBubble("思考中…");
         }
-        Analysis analysis = eng.analyse(fen, PikafishEngine.THINK_TIME_MS, 24, MULTI_PV);
+        Analysis analysis = analyseWithRestart(eng, fen);
+        if (analysis == null) {
+            return;
+        }
+        // Keep this result until the next one, so 记错 can save exactly what was shown.
+        remember(reading, analysis, engine, bmp);
         Advisor.publishAnalysis(analysis);
         MoveAdvice best = analysis.best;
         if (best == null) {
+            Log.w(TAG, "no advice: fen=" + fen + " noLegalMoves=" + analysis.noLegalMoves
+                    + " depth=" + analysis.depth + " nodes=" + analysis.nodes);
             if (overlay != null) {
-                overlay.showMessage("引擎没有给出走法（可能已经绝杀或仅剩将死）");
+                overlay.showMessage(analysis.noLegalMoves
+                        ? "引擎没有给出走法（已经绝杀或将死）"
+                        : "引擎没有给出可执行的着法");
             }
             return;
         }
@@ -407,29 +495,25 @@ public class CaptureService extends Service {
         }
     }
 
+    /**
+     * Hold the last result for the 记错 button. {@code frame} is the exact capture the board was
+     * recognised from; the previous frame, if any, is recycled.
+     */
+    private synchronized void remember(BoardReading reading, Analysis analysis,
+                                       PikafishEngine eng, Bitmap frame) {
+        Bitmap old = lastFrame;
+        lastReading = reading;
+        lastAnalysis = analysis;
+        lastTranscript = eng != null ? new ArrayList<>(eng.lastExchange()) : null;
+        lastFrame = frame;
+        if (old != null && old != frame) {
+            old.recycle();
+        }
+    }
+
     /** Sanity checks on a recognised board. */
     private List<String> validate(BoardReading r) {
         return BoardValidator.validate(r);
-    }
-
-    /** Save the exact frame the recogniser was handed, so a bad reading can be inspected. */
-    private java.io.File dumpFrame(Bitmap bmp) {
-        try {
-            java.io.File dir = getExternalFilesDir(null);
-            if (dir == null) {
-                return null;
-            }
-            java.io.File out = new java.io.File(dir, "cap_" + System.currentTimeMillis() + ".png");
-            try (java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
-            }
-            Log.w(TAG, "dumped frame " + bmp.getWidth() + "x" + bmp.getHeight()
-                    + " to " + out.getAbsolutePath());
-            return out;
-        } catch (Exception e) {
-            Log.w(TAG, "dump frame failed", e);
-            return null;
-        }
     }
 
     /** Acquire one image and convert to a bitmap. */
@@ -510,6 +594,14 @@ public class CaptureService extends Service {
         } catch (Exception ignored) {
         }
         engine = null;
+        Bitmap frame = lastFrame;
+        lastFrame = null;
+        if (frame != null) {
+            frame.recycle();
+        }
+        lastReading = null;
+        lastAnalysis = null;
+        lastTranscript = null;
     }
 
     @Override

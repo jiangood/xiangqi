@@ -65,6 +65,8 @@ public class PikafishEngine {
     private BufferedReader reader;
     private volatile boolean ready = false;
     private volatile String engineId = "Pikafish";
+    /** Raw lines of the last search; see {@link #lastExchange()}. Never null. */
+    private volatile List<String> lastExchange = Collections.emptyList();
 
     public PikafishEngine(Context context) {
         this.context = context;
@@ -129,11 +131,24 @@ public class PikafishEngine {
             command("setoption name Threads value " + threads);
             command("setoption name Hash value " + hashMb);
             command("isready");
+            boolean sawReadyok = false;
             while (true) {
                 String line = reader.readLine();
-                if (line == null || "readyok".equals(line)) {
+                if (line == null) {
                     break;
                 }
+                Log.d(TAG, "< " + line);
+                if ("readyok".equals(line)) {
+                    sawReadyok = true;
+                    break;
+                }
+            }
+            if (!sawReadyok) {
+                // The stream ended before readyok: the process failed to load the network or
+                // died. Marking it ready here is what made every later tap report "no move"
+                // instead of "engine not ready", so fail the start loudly instead.
+                close();
+                throw new IllegalStateException("引擎未响应 readyok（可能神经网络加载失败）");
             }
             ready = true;
             Log.i(TAG, "Pikafish ready: " + engineId);
@@ -274,6 +289,14 @@ public class PikafishEngine {
         if (!ready) {
             throw new IllegalStateException("引擎未就绪");
         }
+        Process proc = process;
+        if (proc == null || !proc.isAlive()) {
+            // The child was killed (LMK) or crashed after a previous search; nothing watched it,
+            // so ready was still true. Fail here rather than reading an empty stream and letting
+            // the caller report a terminal position.
+            ready = false;
+            throw new IllegalStateException("引擎进程已退出");
+        }
         int pvCount = Math.max(1, multiPv);
         command("stop");
         drain();
@@ -297,6 +320,11 @@ public class PikafishEngine {
         String ponder = null;
         long nodes = 0L;
         int bestDepth = 0;
+        boolean sawBestmove = false;
+        // Raw engine output for this search, kept so a bad recommendation can be examined after
+        // the fact (see Diagnostics). Bounded: a long search prints a lot of info lines.
+        List<String> exchange = new ArrayList<>();
+        lastExchange = exchange;
 
         while (true) {
             String line;
@@ -307,6 +335,9 @@ public class PikafishEngine {
             }
             if (line == null) {
                 break;
+            }
+            if (exchange.size() < 200) {
+                exchange.add(line);
             }
             if (line.startsWith("info ")) {
                 Integer d = parseInt(line, "depth");
@@ -335,9 +366,22 @@ public class PikafishEngine {
                 String[] parts = line.split(" ");
                 bestMove = parts.length > 1 ? parts[1] : null;
                 ponder = parts.length > 3 ? parts[3] : null;
+                sawBestmove = true;
                 break;
             }
         }
+
+        if (!sawBestmove) {
+            // The stream ended without a bestmove line: the child died mid-search (crash/OOM/LMK).
+            // Returning best == null here would be reported as "no legal move", which is a lie;
+            // the caller needs to know the engine is gone so it can restart it.
+            ready = false;
+            throw new IllegalStateException(
+                    "引擎没有返回着法（进程已退出，已读 " + exchange.size() + " 行输出）");
+        }
+        // bestmove (none) (some builds write 0000) is the engine's only honest "no move": the
+        // side to move has none. Everything else means the search really produced a move.
+        boolean noMoves = "(none)".equals(bestMove) || "0000".equals(bestMove);
 
         Position pos = new Position();
         pos.setFen(fen);
@@ -375,8 +419,18 @@ public class PikafishEngine {
                 bestDepth,
                 nodes,
                 engineId,
-                System.currentTimeMillis() - t0
+                System.currentTimeMillis() - t0,
+                noMoves
         );
+    }
+
+    /**
+     * The raw UCI output of the most recent search, oldest line first, as far as it was read
+     * before the search ended. Bounded to the last 200 lines. Used by the on-device diagnostics
+     * to explain a bad or missing recommendation. Empty before the first search.
+     */
+    public List<String> lastExchange() {
+        return lastExchange;
     }
 
     /** Read and discard pending output so the next command starts from a clean state. */

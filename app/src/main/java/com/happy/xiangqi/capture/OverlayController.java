@@ -40,6 +40,8 @@ public class OverlayController {
     /** Left edge and width of the 识图 button inside the button window, in dp. */
     private static final int RECOGNISE_LEFT_DP = 68;
     private static final int RECOGNISE_WIDTH_DP = 64;
+    /** Left edge of the 记错 button, one more slot along. */
+    private static final int WRONG_LEFT_DP = 136;
     /**
      * Gap between a result card and the bottom of the phone, in dp. Both the advice card and the
      * recognition detail card are anchored to the bottom edge so the reading never covers the
@@ -50,6 +52,7 @@ public class OverlayController {
     private final Context context;
     private final Runnable onCaptureTapped;
     private final Runnable onRecogniseTapped;
+    private final Runnable onWrongTapped;
     private final WindowManager wm;
     private final Settings settings;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -67,10 +70,12 @@ public class OverlayController {
     private int startY;
     private boolean moved;
 
-    public OverlayController(Context context, Runnable onCaptureTapped, Runnable onRecogniseTapped) {
+    public OverlayController(Context context, Runnable onCaptureTapped, Runnable onRecogniseTapped,
+                             Runnable onWrongTapped) {
         this.context = context;
         this.onCaptureTapped = onCaptureTapped;
         this.onRecogniseTapped = onRecogniseTapped;
+        this.onWrongTapped = onWrongTapped;
         this.wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
         this.settings = new Settings(context.getApplicationContext());
         this.density = context.getResources().getDisplayMetrics().density;
@@ -115,6 +120,22 @@ public class OverlayController {
         radParams.gravity = Gravity.TOP | Gravity.START;
         radParams.leftMargin = dp(RECOGNISE_LEFT_DP);
         root.addView(recognise, radParams);
+
+        // Saves the last recommendation (frame, board, engine output) when the player says the
+        // move it gave was wrong. Nothing is recorded unless this is tapped.
+        TextView wrong = new TextView(context);
+        wrong.setText("记错");
+        wrong.setTextColor(Color.WHITE);
+        wrong.setTextSize(15f);
+        wrong.setGravity(Gravity.CENTER);
+        wrong.setTypeface(Typeface.DEFAULT_BOLD);
+        wrong.setBackgroundResource(android.R.drawable.btn_default);
+        wrong.setPadding(dp(12), dp(10), dp(12), dp(10));
+        FrameLayout.LayoutParams wrongParams = new FrameLayout.LayoutParams(
+                dp(RECOGNISE_WIDTH_DP), dp(48));
+        wrongParams.gravity = Gravity.TOP | Gravity.START;
+        wrongParams.leftMargin = dp(WRONG_LEFT_DP);
+        root.addView(wrong, wrongParams);
 
         TextView st = new TextView(context);
         st.setText("点击识别");
@@ -176,6 +197,8 @@ public class OverlayController {
                     if (!moved) {
                         if (hits(recognise, ev)) {
                             onRecogniseTapped.run();
+                        } else if (hits(wrong, ev)) {
+                            onWrongTapped.run();
                         } else {
                             onCaptureTapped.run();
                         }

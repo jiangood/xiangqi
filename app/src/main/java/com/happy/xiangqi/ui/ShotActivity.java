@@ -22,6 +22,7 @@ import androidx.exifinterface.media.ExifInterface;
 
 import com.happy.xiangqi.capture.BmpMat;
 import com.happy.xiangqi.core.Advisor;
+import com.happy.xiangqi.core.Diagnostics;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
@@ -61,6 +62,7 @@ public class ShotActivity extends AppCompatActivity {
     private Bitmap source;
     private BoardReading reading;
     private Analysis analysis;
+    private List<String> lastTranscript;
     private BoardRecogniser recogniser;
     private PikafishEngine engine;
     private volatile boolean busy = false;
@@ -196,11 +198,29 @@ public class ShotActivity extends AppCompatActivity {
         Button pickButton = new Button(this);
         pickButton.setText("换一张");
         row.addView(pickButton, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button wrongButton = new Button(this);
+        wrongButton.setText("记错");
+        row.addView(wrongButton, new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(row);
 
         setContentView(root);
 
         pickButton.setOnClickListener(v -> pickLauncher.launch("image/*"));
+        wrongButton.setOnClickListener(v -> reportWrong());
+    }
+
+    /** Save the recommendation that is currently on screen, because the player says it is wrong. */
+    private void reportWrong() {
+        if (analysis == null) {
+            toast("还没有可记的结果");
+            return;
+        }
+        String move = analysis.best != null
+                ? analysis.best.chinese + " " + analysis.best.uci
+                : "(no move)";
+        java.io.File saved = Diagnostics.report(this, "shot-wrong",
+                "user-reported wrong move: " + move, reading, analysis, lastTranscript, source);
+        toast(saved != null ? "已记录：" + saved.getName() : "记录失败");
     }
 
     private final ActivityResultLauncher<String> pickLauncher = registerForActivityResult(
@@ -269,9 +289,14 @@ public class ShotActivity extends AppCompatActivity {
                     eng = new PikafishEngine(this);
                     engine = eng;
                 }
-                eng.start();
+                // start() launches a child process; calling it on an already-started engine would
+                // leak the previous one. "换一张" re-enters here, so only start when needed.
+                if (!eng.isReady()) {
+                    eng.start();
+                }
                 Analysis result = eng.analyse(read.toFen(), PikafishEngine.THINK_TIME_MS);
                 analysis = result;
+                lastTranscript = new ArrayList<>(eng.lastExchange());
                 Advisor.publishReading(read);
                 Advisor.publishAnalysis(result);
                 show(read, result, null, System.currentTimeMillis() - t0);

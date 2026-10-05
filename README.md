@@ -179,3 +179,16 @@
 
 不带 `-Pshot` 时会把 `val/` 下的参考图按两种朝向各 dump 一遍，用来定位某张图为什么读不出来。
 
+### 手动「记错」取证（App 端落盘）
+
+走法对不对 App 判断不了，所以**不自动记录**。玩家发现推荐下错时，手动点一次「记错」（悬浮窗的第三个按钮，或选图页「换一张」旁边的「记错」），App 才把**这一手**的完整证据写进外部私有目录，真机上就是
+`/sdcard/Android/data/com.happy.xiangqi/files/diagnostics/`，一次拉全：
+
+```powershell
+adb pull /sdcard/Android/data/com.happy.xiangqi/files/diagnostics
+```
+
+每次「记错」写一对文件 `diag_<时间戳>.txt` + `.png`：截帧（识别时真正读到的那一帧）、时间、入口（`overlay-wrong` / `shot-wrong`）、被判定错误的着法与评分、识别到的盘面（FEN + 文本盘面 + 几何/置信度）、以及该次搜索的引擎原始 UCI 回包。悬浮窗点「记错」保存的是**上一次「支招」**的结果（含那一帧），所以下完一步再回头记也不会丢原局面。只保留最近 40 份，避免无限增长。
+
+配套的健壮性改动：`PikafishEngine.analyse` 现在区分「引擎死了」和「真·无着可走」——子进程没了（被 LMK/崩溃）时抛异常，`CaptureService` 据此自动重启引擎并重试一次；只有引擎明确回了 `bestmove (none)` 才当作将死/困毙，`Analysis.noLegalMoves` 携带这个信号。
+
