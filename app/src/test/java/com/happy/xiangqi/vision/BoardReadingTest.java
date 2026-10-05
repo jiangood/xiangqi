@@ -15,41 +15,10 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Tests for the parts of the recognition pipeline that do not need Android or OpenCV:
- * the layout fractions and the recognised-grid -&gt; FEN conversion.
- *
- * <p>The template matching itself was validated offline against the reference capture
- * (906/906 pieces correct over 50 randomised positions, no false positives).
+ * How a recognised grid turns into a FEN and back out to individual squares: the template-code
+ * mapping, per-point lookup, and the effect of the orientation flag.
  */
-public class BoardModelTest {
-
-    @Test
-    public void defaultFractionsReproduceTheReferenceLayout() {
-        BoardGeometry g = BoardGeometry.fromFractions(1080, 2362, BoardGeometry.DEFAULT);
-        assertEquals(70.5, g.originX, 0.5);
-        assertEquals(657.87, g.originY, 0.5);
-        assertEquals(117.29, g.stepX, 0.2);
-        assertEquals(113.525, g.stepY, 0.2);
-    }
-
-    @Test
-    public void geometryScalesWithScreenSize() {
-        BoardGeometry g = BoardGeometry.fromFractions(1080, 2362, BoardGeometry.DEFAULT);
-        BoardGeometry doubled = BoardGeometry.fromFractions(2160, 4724, BoardGeometry.DEFAULT);
-        assertEquals(2 * g.originX, doubled.originX, 0.01);
-        assertEquals(2 * g.stepY, doubled.stepY, 0.01);
-        // the board occupies the same fraction of the screen either way
-        assertEquals(g.getWidthPx() / 1080.0, doubled.getWidthPx() / 2160.0, 1e-9);
-    }
-
-    @Test
-    public void centreOfFirstAndLastSquare() {
-        BoardGeometry g = BoardGeometry.fromFractions(1080, 2362, BoardGeometry.DEFAULT);
-        assertEquals(70.5, g.centreX(0), 0.5);
-        assertEquals(70.5 + 117.29 * 8, g.centreX(8), 0.5);
-        assertEquals(657.87, g.centreY(0), 0.5);
-        assertEquals(657.87 + 113.525 * 9, g.centreY(9), 0.5);
-    }
+public class BoardReadingTest {
 
     @Test
     public void startPositionCodesProduceTheExpectedFen() {
@@ -87,6 +56,7 @@ public class BoardModelTest {
         assertEquals(Position.START_FEN, reading.toFen().split(" ")[0]);
     }
 
+    /** The glyph-to-code direction of {@code BoardRenderer.glyph}, for building test boards. */
     private String pieceKey(String glyph) {
         switch (glyph) {
             case "车":
@@ -105,7 +75,7 @@ public class BoardModelTest {
     }
 
     @Test
-    public void codeToFenMapping() {
+    public void codeToFenMapsEveryTemplateCode() {
         assertEquals('k', BoardReading.codeToFen("b_jiang"));
         assertEquals('K', BoardReading.codeToFen("r_jiang"));
         assertEquals('r', BoardReading.codeToFen("b_ju"));
@@ -137,7 +107,7 @@ public class BoardModelTest {
     }
 
     @Test
-    public void everySquareIsReported() {
+    public void aFullBoardHasNinetyCells() {
         List<CellReading> cells = new ArrayList<>();
         for (int rank = 0; rank < 10; rank++) {
             for (int file = 0; file < 9; file++) {

@@ -1,5 +1,9 @@
 package verify;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
 import com.happy.xiangqi.vision.BoardGeometry;
 import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRecogniser;
@@ -33,7 +37,10 @@ import java.util.regex.Pattern;
  * <p>Everything here used to be copy-pasted into each test class: the disk-backed
  * {@link TemplateSource}, the JPEG decoder, the orientation fallback, the legality invariants
  * and the ASCII grid renderer. They drifted — two copies of the confinement rule, two of the
- * piece-count limits — so the rules live here once and every test reads the same ones.
+ * piece-count limits — so the rules live here once and every test reads the same ones. The
+ * shared assertions ({@link #assertStartPosition}, {@link #CONFIDENT_MARGIN}) live here too, so
+ * a test that talks about "the start position" or "low confidence" cannot drift from the
+ * constant the recogniser and overlay use.
  */
 public final class Fixtures {
 
@@ -351,6 +358,14 @@ public final class Fixtures {
     }
 
     /**
+     * The margin below which a classification is reported as ambiguous. Mirrors
+     * {@code BoardRecogniser.marginThreshold} (and {@code BoardRenderer.CONFIDENT}, which draws
+     * the red ring); one number, named once, so a test that talks about "low confidence" cannot
+     * drift from the code that decides it.
+     */
+    public static final float CONFIDENT_MARGIN = 0.12f;
+
+    /**
      * The invariants any position reachable in a real game must satisfy. An empty list means
      * the reading passed; it is a report, not a throw.
      */
@@ -407,6 +422,39 @@ public final class Fixtures {
             }
         }
         return out;
+    }
+
+    /** The occupied cells of a reading, in the order the recogniser produced them. */
+    public static List<CellReading> occupied(BoardReading r) {
+        List<CellReading> out = new ArrayList<>();
+        for (CellReading c : r.cells) {
+            if (c.code != null) {
+                out.add(c);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Assert a reading is the standard start position: 32 pieces, the published FEN, all 90
+     * intersections visited, no ambiguous square, both generals present, and every piece its
+     * confident classification of its own type. The one position with exact ground truth, so
+     * the tests that want it share these checks instead of restating them.
+     */
+    public static void assertStartPosition(String label, BoardReading r) {
+        assertEquals(label + ": piece count", 32, r.getPieceCount());
+        assertEquals(label + ": FEN", START_BOARD, r.toFen().split(" ")[0]);
+        assertEquals(label + ": every square visited", 90, r.cells.size());
+        assertEquals(label + ": no low-confidence squares", 0, r.ambiguous.size());
+        assertNotNull(label + ": red general", firstCode(r, "r_jiang"));
+        assertNotNull(label + ": black general", firstCode(r, "b_jiang"));
+        List<String> weak = new ArrayList<>();
+        for (CellReading cell : occupied(r)) {
+            if (cell.margin < CONFIDENT_MARGIN) {
+                weak.add(cell.code + " at " + cell.file + "," + cell.rank);
+            }
+        }
+        assertTrue(label + ": weak pieces " + weak, weak.isEmpty());
     }
 
     /**
@@ -490,7 +538,7 @@ public final class Fixtures {
                         g = c.code.substring(2);
                     }
                 }
-                if (c.code != null && c.margin < 0.12f) {
+                if (c.code != null && c.margin < CONFIDENT_MARGIN) {
                     row.append(g).append('!');
                 } else {
                     row.append(g);
@@ -522,7 +570,8 @@ public final class Fixtures {
         return null;
     }
 
-    private static CellReading firstCode(BoardReading r, String code) {
+    /** The first cell carrying {@code code}, or null. */
+    public static CellReading firstCode(BoardReading r, String code) {
         for (CellReading c : r.cells) {
             if (code.equals(c.code)) {
                 return c;

@@ -62,7 +62,7 @@ Run from the repo root with the Gradle wrapper.
   requires the reading to agree too. On a mismatch it writes `<name>.actual.txt` (git-ignored) for
   diffing. Drop in an image + sidecar and it is covered — do not hard-code the FEN in a test.
 - `Fixtures.references()` batch-scans only `val/*.jpg` (opening + endgame) and auto-picks
-  orientation. The held-piece `.png` captures are read individually by `RealRecognitionTest`; `.txt`
+  orientation. The held-piece `.png` captures are read individually by `HeldPieceTest`; `.txt`
   sidecars never enter the batch because they are not `.jpg`.
 
 ## Recognition gotchas

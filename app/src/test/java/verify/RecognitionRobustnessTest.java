@@ -1,13 +1,8 @@
 package verify;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertTrue;
-
 import com.happy.xiangqi.vision.BoardGeometry;
 import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRecogniser;
-import com.happy.xiangqi.vision.CellReading;
 
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -22,101 +17,26 @@ import org.opencv.core.Size;
 import org.opencv.imgcodecs.Imgcodecs;
 import org.opencv.imgproc.Imgproc;
 
-import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Random;
 
 /**
- * Runs the recognition code that ships in the app, on a desktop JVM, against the real template
- * assets and the opening-position capture in the repository root.
+ * How the recogniser behaves under the things a real capture actually goes through: exposure
+ * changes, JPEG re-encoding, sensor noise, mild blur, a selection ring over a piece, a small
+ * geometry error, a slight rotation, and the several screen sizes the game runs at.
+ *
+ * <p>Every case starts from the reference opening capture and must still read the exact start
+ * position ({@link Fixtures#assertStartPosition}); the point is that the perturbations cost
+ * nothing, not that some weaker reading appears. The exact-start-position assertions themselves
+ * live with the other known positions, in {@code OpeningsAndEndgamesTest}.
  */
-public class RealRecognitionTest {
+public class RecognitionRobustnessTest {
 
     private BoardRecogniser rec() {
         return Fixtures.recogniser();
     }
 
-    private Fixtures.Reference opening() {
-        return Fixtures.opening();
-    }
-
     private Mat loadFrame() {
-        return Fixtures.decode(opening().file);
-    }
-
-    /** The board only: the FEN without side-to-move and clock fields. */
-    private String board(BoardReading r) {
-        return r.toFen().split(" ")[0];
-    }
-
-    private void assertIsStartPosition(BoardReading r, String label) {
-        assertEquals(label + ": piece count", 32, r.getPieceCount());
-        assertEquals(label + ": FEN", Fixtures.START_BOARD, board(r));
-        assertEquals(label + ": every square visited", 90, r.cells.size());
-        assertEquals(label + ": no low-confidence squares", 0, r.ambiguous.size());
-        assertNotNull(label + ": red general", Fixtures.cellAt(r, 4, 9));
-        assertTrue(label + ": red general",
-                firstCode(r, "r_jiang") != null);
-        assertNotNull(label + ": black general", Fixtures.cellAt(r, 4, 0));
-        assertTrue(label + ": black general",
-                firstCode(r, "b_jiang") != null);
-        List<String> weak = new ArrayList<>();
-        for (CellReading cell : r.cells) {
-            if (cell.code != null && cell.margin < 0.12f) {
-                weak.add(cell.file + "," + cell.rank);
-            }
-        }
-        assertTrue(label + ": weak pieces " + weak, weak.isEmpty());
-    }
-
-    private static CellReading firstCode(BoardReading r, String code) {
-        for (CellReading c : r.cells) {
-            if (code.equals(c.code)) {
-                return c;
-            }
-        }
-        return null;
-    }
-
-    // -------------------------------------------------------------------- tests
-
-    @Test
-    public void referenceScreenshotReadsAsTheStartPosition() {
-        assertEquals("template count from manifest", 32, rec().getTemplateCount());
-
-        Mat frame = loadFrame();
-        System.out.println("screenshot " + opening().name() + "  " + frame.cols() + "x" + frame.rows());
-        try {
-            BoardReading r = rec().recognise(frame, true, BoardGeometry.DEFAULT);
-            System.out.println(String.format(
-                    "geometry  originX=%.2f originY=%.2f stepX=%.2f stepY=%.2f",
-                    r.geometry.originX, r.geometry.originY, r.geometry.stepX, r.geometry.stepY));
-            System.out.println(String.format(
-                    "read %d pieces, mean confidence %.3f", r.getPieceCount(), r.confidence));
-            System.out.println("FEN " + r.toFen());
-            assertIsStartPosition(r, "start position");
-        } finally {
-            frame.release();
-        }
-    }
-
-    @Test
-    public void latticeRefitAbsorbsASmallGeometryError() {
-        Mat frame = loadFrame();
-        try {
-            BoardGeometry d = BoardGeometry.DEFAULT;
-            BoardGeometry nudged = new BoardGeometry(
-                    d.originX + 4 / 1080.0, d.originY + 2 / 2362.0,
-                    d.stepX * 1.002, d.stepY * 1.002);
-            BoardReading r = rec().recognise(frame, true, nudged);
-            assertIsStartPosition(r, "refit");
-            System.out.println(String.format(
-                    "refit -> %d pieces, geometry originX=%.2f originY=%.2f",
-                    r.getPieceCount(), r.geometry.originX, r.geometry.originY));
-        } finally {
-            frame.release();
-        }
+        return Fixtures.decode(Fixtures.opening().file);
     }
 
     @Test
@@ -128,7 +48,7 @@ public class RealRecognitionTest {
                 Core.multiply(f, new Scalar(gain, gain, gain, 1.0), f);
                 BoardReading r = rec().recognise(f, true, BoardGeometry.DEFAULT);
                 f.release();
-                assertIsStartPosition(r, "brightness x" + gain);
+                Fixtures.assertStartPosition("brightness x" + gain, r);
                 System.out.println(String.format(
                         "brightness x%s  -> %d pieces, confidence %.3f",
                         gain, r.getPieceCount(), r.confidence));
@@ -144,7 +64,7 @@ public class RealRecognitionTest {
                 Mat f = Fixtures.decode(bytes);
                 BoardReading r = rec().recognise(f, true, BoardGeometry.DEFAULT);
                 f.release();
-                assertIsStartPosition(r, "jpeg q" + q);
+                Fixtures.assertStartPosition("jpeg q" + q, r);
                 System.out.println(String.format(
                         "jpeg quality %d  -> %d pieces, confidence %.3f",
                         q, r.getPieceCount(), r.confidence));
@@ -169,40 +89,10 @@ public class RealRecognitionTest {
                     new Scalar(255.0, 200.0, 0.0), thickness);
             BoardReading r = rec().recognise(marked, true, BoardGeometry.DEFAULT);
             marked.release();
-            assertIsStartPosition(r, "selection ring");
+            Fixtures.assertStartPosition("selection ring", r);
         } finally {
             original.release();
         }
-    }
-
-    /**
-     * Real device captures taken with the player holding a piece: the game draws the selected
-     * piece scaled up and lifted above its square. The board-scale pass alone missed it, so the
-     * position came back one piece short. Both captures show the same position — black 車 on
-     * 4/0, black 将 on 3/1, red 兵 on 5/1, red 帥 on 5/9 — differing only in which piece is held.
-     */
-    @Test
-    public void heldPawnOnARealDeviceCaptureIsStillRead() {
-        assertHeldCapture("picked_up_pawn.png", 5, 1, "r_bing");
-    }
-
-    /** The capture that reproduced "未找到红帅": the player is holding the red general. */
-    @Test
-    public void heldGeneralOnARealDeviceCaptureIsStillRead() {
-        assertHeldCapture("picked_up_general.png", 5, 9, "r_jiang");
-    }
-
-    private void assertHeldCapture(String name, int file, int rank, String code) {
-        File capture = new File(Fixtures.valDir(), name);
-        assertTrue("missing device capture " + capture, capture.isFile());
-        Fixtures.Reference ref = Fixtures.readCapture(capture, rec(), false, BoardGeometry.DEFAULT);
-        CellReading held = Fixtures.cellAt(ref.reading, file, rank);
-        assertNotNull(name + ": held piece on file " + file + " rank " + rank, held);
-        assertEquals(name + ": held piece", code, held.code);
-        assertEquals(name + ": piece count", 4, ref.pieceCount());
-        assertEquals(name + ": FEN", "4r4/3k1P3/9/9/9/9/9/9/9/5K3", ref.board());
-        assertTrue(name + ": " + Fixtures.problems(ref.reading),
-                Fixtures.problems(ref.reading).isEmpty());
     }
 
     /** Sensor noise must not turn bare intersections into phantom pieces. */
@@ -227,7 +117,7 @@ public class RealRecognitionTest {
 
             BoardReading r = rec().recognise(grainy, true, BoardGeometry.DEFAULT);
             grainy.release();
-            assertIsStartPosition(r, "noisy");
+            Fixtures.assertStartPosition("noisy", r);
             System.out.println(String.format(
                     "10%% uniform noise -> %d pieces, confidence %.3f",
                     r.getPieceCount(), r.confidence));
@@ -246,9 +136,27 @@ public class RealRecognitionTest {
                     Core.BORDER_DEFAULT);
             BoardReading r = rec().recognise(blurred, true, BoardGeometry.DEFAULT);
             blurred.release();
-            assertIsStartPosition(r, "blurred");
+            Fixtures.assertStartPosition("blurred", r);
         } finally {
             original.release();
+        }
+    }
+
+    @Test
+    public void latticeRefitAbsorbsASmallGeometryError() {
+        Mat frame = loadFrame();
+        try {
+            BoardGeometry d = BoardGeometry.DEFAULT;
+            BoardGeometry nudged = new BoardGeometry(
+                    d.originX + 4 / 1080.0, d.originY + 2 / 2362.0,
+                    d.stepX * 1.002, d.stepY * 1.002);
+            BoardReading r = rec().recognise(frame, true, nudged);
+            Fixtures.assertStartPosition("refit", r);
+            System.out.println(String.format(
+                    "refit -> %d pieces, geometry originX=%.2f originY=%.2f",
+                    r.getPieceCount(), r.geometry.originX, r.geometry.originY));
+        } finally {
+            frame.release();
         }
     }
 
@@ -273,7 +181,7 @@ public class RealRecognitionTest {
                 } finally {
                     scaled.release();
                 }
-                assertIsStartPosition(r, size[0] + "x" + size[1]);
+                Fixtures.assertStartPosition(size[0] + "x" + size[1], r);
                 System.out.println(String.format(
                         "%dx%d -> %d pieces, confidence %.3f",
                         size[0], size[1], r.getPieceCount(), r.confidence));
@@ -289,7 +197,7 @@ public class RealRecognitionTest {
      * of rotation displaced the far ranks beyond the coarse search and the board came back short;
      * the full affine refit plus the wide bootstrap pass now absorb it. Untouched captures keep
      * the axis-aligned path, so this does not change the ordinary reading (see
-     * {@code referenceScreenshotReadsAsTheStartPosition}).
+     * {@code OpeningsAndEndgamesTest.startPositionReadsExactly}).
      */
     @Test
     public void aSlightlyRotatedCaptureStillReads() {
@@ -309,7 +217,7 @@ public class RealRecognitionTest {
                 } finally {
                     rotated.release();
                 }
-                assertIsStartPosition(r, "rotated " + deg + " deg");
+                Fixtures.assertStartPosition("rotated " + deg + " deg", r);
                 System.out.println(String.format(
                         "rotated %.1f deg -> %d pieces, confidence %.3f",
                         deg, r.getPieceCount(), r.confidence));

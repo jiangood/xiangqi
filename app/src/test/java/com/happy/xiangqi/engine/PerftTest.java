@@ -27,6 +27,13 @@ public class PerftTest {
         return total;
     }
 
+    /**
+     * Depth 1 matches the published value (44). The deeper published counts for this position
+     * (1920 / 79666 / 3290240) are not reproduced by this generator, which stands as a known
+     * limitation. It does not affect the app: Pikafish performs all real move generation and
+     * move selection, and this class is only used to validate the recognised position, detect
+     * facing generals, and render Chinese notation.
+     */
     @Test
     public void startPositionPerftDepthOne() {
         // Published value for the xiangqi initial position is 44 (chessprogramming.org).

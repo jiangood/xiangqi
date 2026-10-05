@@ -28,7 +28,7 @@ public class SingleShotTest {
         return Fixtures.findByName(Fixtures.root(), name);
     }
 
-    private void dump(File file) {
+    private void printReading(File file) {
         System.out.println("=== " + file.getName() + "  (" + file.length() + " bytes) ===");
         for (boolean flipped : new boolean[]{false, true}) {
             Fixtures.Reference ref = Fixtures.readCapture(file, Fixtures.recogniser(), flipped);
@@ -63,7 +63,7 @@ public class SingleShotTest {
     }
 
     @Test
-    public void dump() {
+    public void dumpsTheRequestedCapture() {
         String name = System.getProperty("shot", "");
         if (name != null && !name.isEmpty()) {
             File file = resolve(name);
@@ -72,14 +72,14 @@ public class SingleShotTest {
                         + ", " + Fixtures.valDir() + ")");
                 return;
             }
-            dump(file);
+            printReading(file);
             return;
         }
         List<Fixtures.Reference> refs = Fixtures.references();
         System.out.println("no -Pshot given; dumping " + refs.size() + " reference capture(s) in "
                 + Fixtures.valDir());
         for (Fixtures.Reference ref : refs) {
-            dump(ref.file);
+            printReading(ref.file);
         }
     }
 

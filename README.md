@@ -156,7 +156,7 @@
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest   # 80 个 JVM 单元测试（含真实识别验证）
+.\gradlew.bat :app:testDebugUnitTest   # 77 个 JVM 单元测试（含真实识别验证）
 .\gradlew.bat :app:assembleDebug
 ```
 

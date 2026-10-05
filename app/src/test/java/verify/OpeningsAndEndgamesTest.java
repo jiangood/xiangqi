@@ -9,44 +9,33 @@ import com.happy.xiangqi.vision.CellReading;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The two ends of a game, and nothing in between: the start position and a bare-board endgame.
+ * The two known ends of a game, and the sparse boards in between: the exact start position and
+ * whatever else {@code val/} holds as a bulk reference.
+ *
+ * <p>The start position is the one position with exact ground truth, so it gets an exact
+ * assertion ({@link Fixtures#assertStartPosition}) rather than an invariant sweep. It is read
+ * from the reference opening capture directly, since a capture with a sidecar is covered square
+ * by square by {@code ReferenceSidecarTest} and is therefore not part of the bulk
+ * {@code references()} scan.
  */
 public class OpeningsAndEndgamesTest {
 
-    /**
-     * The start position is the one position with exact ground truth, so it gets an exact
-     * assertion rather than an invariant sweep. It is read from the reference opening capture
-     * directly, since a capture with a sidecar is covered by {@code ReferenceSidecarTest} and is
-     * therefore not part of the bulk {@code references()} scan.
-     */
     @Test
     public void startPositionReadsExactly() {
+        assertEquals("template count from manifest", 32, Fixtures.recogniser().getTemplateCount());
+
         List<Fixtures.Reference> refs = Fixtures.references();
         System.out.println("bulk references without sidecars: " + refs.size());
         for (Fixtures.Reference ref : refs) {
             System.out.println("  " + Fixtures.summary(ref));
         }
 
-        Fixtures.Reference s = Fixtures.opening();
-        System.out.println("  " + Fixtures.summary(s));
-        assertEquals(s.name() + ": piece count", 32, s.pieceCount());
-        assertEquals(s.name() + ": FEN", Fixtures.START_BOARD, s.board());
-        assertEquals(s.name() + ": every square visited", 90, s.reading.cells.size());
-        assertEquals(s.name() + ": no low-confidence squares", 0, s.reading.ambiguous.size());
-
-        List<String> weak = new ArrayList<>();
-        for (CellReading cell : s.reading.cells) {
-            if (cell.code != null && cell.margin < 0.12f) {
-                weak.add(cell.file + "," + cell.rank);
-            }
-        }
-        assertTrue(s.name() + ": ambiguous pieces " + weak, weak.isEmpty());
-        assertTrue(s.name() + ": " + Fixtures.problems(s.reading),
-                Fixtures.problems(s.reading).isEmpty());
+        Fixtures.Reference start = Fixtures.opening();
+        System.out.println("  " + Fixtures.summary(start));
+        Fixtures.assertStartPosition(start.name(), start.reading);
     }
 
     /**
@@ -63,22 +52,17 @@ public class OpeningsAndEndgamesTest {
         assumeTrue("no endgame reference in " + Fixtures.valDir(), !endgames.isEmpty());
 
         for (Fixtures.Reference e : endgames) {
-            List<String> p = Fixtures.problems(e.reading);
+            List<String> problems = Fixtures.problems(e.reading);
             System.out.println(Fixtures.summary(e));
-            if (!p.isEmpty()) {
-                System.out.println("  PROBLEMS: " + p);
+            if (!problems.isEmpty()) {
+                System.out.println("  PROBLEMS: " + problems);
             }
-            assertTrue(e.name() + ": " + p, p.isEmpty());
+            assertTrue(e.name() + ": " + problems, problems.isEmpty());
 
             assertTrue(e.name() + ": a confined piece is outside its own territory: " + e.board(),
                     Fixtures.homeRanksValid(e.board()));
 
-            List<CellReading> occupied = new ArrayList<>();
-            for (CellReading c : e.reading.cells) {
-                if (c.code != null) {
-                    occupied.add(c);
-                }
-            }
+            List<CellReading> occupied = Fixtures.occupied(e.reading);
             occupied.sort((a, b) -> Float.compare(a.margin, b.margin));
             for (int i = 0; i < Math.min(3, occupied.size()); i++) {
                 CellReading c = occupied.get(i);

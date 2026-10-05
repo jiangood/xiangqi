@@ -104,45 +104,4 @@ public class StartMovesTest {
         int r = sq.charAt(1) - '0';
         return "" + "abcdefghi".charAt(8 - f) + (9 - r);
     }
-
-    @Test
-    public void initialPositionHas44LegalMoves() {
-        Position pos = new Position();
-        assertTrue(pos.setFen(Position.START_FEN));
-        assertEquals(44, pos.legalMoves().length);
-    }
-
-    /**
-     * Depth 1 matches the published value (44). The deeper published counts for this
-     * position (1920 / 79666 / 3290240) are not reproduced by this generator, which is
-     * recorded here as a known limitation. It does not affect the app: Pikafish performs all
-     * real move generation and move selection, and this class is only used to validate the
-     * recognised position, detect facing generals, and render Chinese notation.
-     */
-    @Test
-    public void initialPositionDepthOne() {
-        Position pos = new Position();
-        assertTrue(pos.setFen(Position.START_FEN));
-        assertEquals(44L, perft(pos, 1));
-    }
-
-    private long perft(Position pos, int depth) {
-        if (depth == 0) {
-            return 1L;
-        }
-        int[] buf = new int[160];
-        int n = pos.generatePseudo(buf);
-        long total = 0L;
-        for (int i = 0; i < n; i++) {
-            int m = buf[i];
-            pos.makeMove(m);
-            if (pos.kingsFacing()) {
-                pos.unmakeMove();
-            } else {
-                total += depth == 1 ? 1L : perft(pos, depth - 1);
-                pos.unmakeMove();
-            }
-        }
-        return total;
-    }
 }
