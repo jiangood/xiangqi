@@ -154,6 +154,12 @@
 
 **1.0.16**：悬浮按钮记住上次拖动的位置。`OverlayController` 之前每次 `ensureButton()` 都从固定点（`lp.x = 6dp`、`lp.y = 140dp`）起，所以 App 重启或捕获服务重连后按钮总是弹回左上角、盖住棋谱。现在拖动松手时把 `lp.x` / `lp.y` 存进 `Settings`（`float_x` / `float_y`），下次建窗时读回；恢复时按当前屏幕尺寸夹一下，避免换方向后落在屏外。没拖过的用户仍是原来的默认位置。
 
+**1.0.17**：两件事。
+
+其一，修复「引擎没有给出走法」的误报。`CaptureService` 只在 `analysis.best == null` 时弹这句，但代码把两种完全不同的情况混在一起：引擎明确回了 `bestmove (none)`（真·无棋可走），和引擎子进程已经死了、`readLine` 直接读到流结束（`PikafishEngine.start` 甚至会没读到 `readyok` 就置 `ready = true`，之后也没人看子进程还在不在）。后者以前被静默当成前者。现在 `start()` 只有真读到 `readyok` 才算就绪；`analyse()` 搜索前检查子进程存活，读流结束却没拿到 `bestmove` 时抛异常；`Analysis.noLegalMoves` 单独标记 `bestmove (none)`。`CaptureService` 遇到引擎掉线会重启引擎并重试一次，只有引擎明确回 `none` 才提示「已经绝杀或将死」。`ShotActivity` 顺带修掉重复 `eng.start()`（换一张会泄漏上一个引擎进程）。
+
+其二，加一个手动「记错」取证入口。走法对不对 App 判断不了，所以不做自动记录；玩家发现推荐下错时点悬浮窗的第三个按钮「记错」（选图页在「换一张」旁也有），App 才把这一手的完整证据写进 `/sdcard/Android/data/com.happy.xiangqi/files/diagnostics/`：`diag_<时间戳>.txt/.png`——截帧、时间、入口、被判错的着法与评分、识别到的盘面（FEN + 文本盘面 + 几何/置信度）、以及该次搜索的引擎原始 UCI 回包，`adb pull` 一下全取走（保留最近 40 份）。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
