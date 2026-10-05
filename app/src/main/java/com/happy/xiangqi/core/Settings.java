@@ -22,6 +22,24 @@ public class Settings {
         sp.edit().putBoolean("floating", v).apply();
     }
 
+    /** True once the floating button has been dragged, so its spot can be restored next time. */
+    public boolean hasFloatingPosition() {
+        return sp.contains("float_x") && sp.contains("float_y");
+    }
+
+    /** Top-left of the floating button, in absolute pixels, as last dragged. */
+    public int getFloatingX() {
+        return sp.getInt("float_x", 0);
+    }
+
+    public int getFloatingY() {
+        return sp.getInt("float_y", 0);
+    }
+
+    public void setFloatingPosition(int x, int y) {
+        sp.edit().putInt("float_x", x).putInt("float_y", y).apply();
+    }
+
     /** Keep analysing every time a screenshot is taken, or only when tapped. */
     public boolean isAutoAnalyse() {
         return sp.getBoolean("auto", false);

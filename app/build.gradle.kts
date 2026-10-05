@@ -6,8 +6,8 @@ plugins {
  * Version, in one place because the APK file name is built from it: a downloaded file should
  * say which build it is without anyone having to sha256 it.
  */
-val appVersionCode = 16
-val appVersionName = "1.0.15"
+val appVersionCode = 17
+val appVersionName = "1.0.16"
 
 android {
     namespace = "com.happy.xiangqi"

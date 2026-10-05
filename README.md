@@ -151,6 +151,8 @@
 
 **1.0.15**：修复同色字形「俥读成仕」。`val/sandbox_endgame_110.png` 里红俥在九宫内（file 4 rank 8）：仿射重拟合后细搜（±2px）把真正的模板峰漏在 +4~+6px 之外，同色的仕以 **0.619 / margin 0.150** 勉强过线胜出；粗搜在 off(4,0) 其实早拿到 **0.853**，却被重拟合后的细搜整盘覆盖。`BoardRecogniser` 现在对细搜里**只靠 `SCORE_SLACK` 才成立**的格子（分数落在 `presenceThreshold - SCORE_SLACK` 与 `presenceThreshold` 之间）再用粗搜栅格（±6px）复核一遍、取分数更高的对齐。限制在 slack 档：空盘最高约 0.54、够不到这档，所以不会把空格升成棋子，只会改判字形与取样点。红俥因此以 0.724 / margin 0.152 胜出，`ReferenceSidecarTest` 全绿。顺带核对 `sandbox_mid_083.png`：其侧车原把 file 5 rank 6 记成黑卒，但截图该格与同图 file 7 rank 0 的黑車逐像素一致（模板 NCC 0.759，卒模板只有 0.461），属侧车笔误，已改正为 `P3Nr2P`——识别本来就读对了。另加 `val/start_red_at_top.png` 的黑方回归 `BlackAtTheBottomTest`：红方在上的真机截图经 `BoardValidator.forPlayer` 翻正、以黑方为行棋方交给引擎，推荐走法按黑方记谱（阿拉伯数字、进=向 rank 增大）。
 
+**1.0.16**：悬浮按钮记住上次拖动的位置。`OverlayController` 之前每次 `ensureButton()` 都从固定点（`lp.x = 6dp`、`lp.y = 140dp`）起，所以 App 重启或捕获服务重连后按钮总是弹回左上角、盖住棋谱。现在拖动松手时把 `lp.x` / `lp.y` 存进 `Settings`（`float_x` / `float_y`），下次建窗时读回；恢复时按当前屏幕尺寸夹一下，避免换方向后落在屏外。没拖过的用户仍是原来的默认位置。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。

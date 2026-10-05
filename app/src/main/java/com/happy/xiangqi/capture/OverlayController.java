@@ -15,6 +15,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import com.happy.xiangqi.core.Settings;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 
@@ -46,6 +47,7 @@ public class OverlayController {
     private final Runnable onCaptureTapped;
     private final Runnable onRecogniseTapped;
     private final WindowManager wm;
+    private final Settings settings;
     private final Handler handler = new Handler(Looper.getMainLooper());
     /** Single pending auto-dismiss; replaced on every new advice so the countdown restarts. */
     private final Runnable dismissAdvice = this::hideAdvice;
@@ -68,6 +70,7 @@ public class OverlayController {
         this.onCaptureTapped = onCaptureTapped;
         this.onRecogniseTapped = onRecogniseTapped;
         this.wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        this.settings = new Settings(context.getApplicationContext());
         this.density = context.getResources().getDisplayMetrics().density;
     }
 
@@ -134,8 +137,15 @@ public class OverlayController {
                 android.graphics.PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = dp(6);
-        lp.y = dp(140);
+        if (settings.hasFloatingPosition()) {
+            // Restore where the user last dragged the button, clamped so a save from another
+            // orientation cannot park it entirely off screen.
+            lp.x = clampX(settings.getFloatingX());
+            lp.y = clampY(settings.getFloatingY());
+        } else {
+            lp.x = dp(6);
+            lp.y = dp(140);
+        }
 
         root.setOnTouchListener((v, ev) -> {
             switch (ev.getAction()) {
@@ -167,6 +177,9 @@ public class OverlayController {
                         } else {
                             onCaptureTapped.run();
                         }
+                    } else {
+                        // Remember the spot so the button comes back where the user left it.
+                        settings.setFloatingPosition(lp.x, lp.y);
                     }
                     return true;
                 default:
@@ -332,6 +345,17 @@ public class OverlayController {
 
     private int dp(int v) {
         return (int) (v * density);
+    }
+
+    /** Keep a saved x on screen, leaving at least the 支招 button partly tappable. */
+    private int clampX(int x) {
+        int screen = context.getResources().getDisplayMetrics().widthPixels;
+        return Math.max(0, Math.min(x, screen - dp(48)));
+    }
+
+    private int clampY(int y) {
+        int screen = context.getResources().getDisplayMetrics().heightPixels;
+        return Math.max(0, Math.min(y, screen - dp(48)));
     }
 
     /** True when the touch landed inside the given view, in the root's coordinates. */
