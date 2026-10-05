@@ -30,6 +30,7 @@ import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRenderer;
 import com.happy.xiangqi.vision.BoardRecogniser;
 import com.happy.xiangqi.vision.BoardValidator;
+import com.happy.xiangqi.vision.Recognition;
 
 import org.opencv.core.Mat;
 
@@ -284,8 +285,7 @@ public class CalibrationActivity extends AppCompatActivity {
                 BoardReading result;
                 Mat mat = BmpMat.toMat(bmp);
                 try {
-                    result = BoardValidator.forPlayer(recogniserRef.recognise(
-                            mat, true, geometry, false));
+                    result = Recognition.readForPlayer(recogniserRef, mat, geometry);
                 } finally {
                     mat.release();
                 }

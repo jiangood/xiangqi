@@ -2,11 +2,15 @@ package verify;
 
 import static org.junit.Assert.assertTrue;
 
+import com.happy.xiangqi.vision.BoardGeometry;
+import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRenderer;
 import com.happy.xiangqi.vision.CellReading;
+import com.happy.xiangqi.vision.Recognition;
 
 import org.junit.BeforeClass;
 import org.junit.Test;
+import org.opencv.core.Mat;
 
 import java.io.File;
 import java.io.IOException;
@@ -34,9 +38,12 @@ import java.util.List;
  * </ol>
  *
  * <p>This test finds every sidecar, checks the file is shaped that way and internally consistent,
- * then feeds the same-named image through the shipping recognition code and requires the reading
- * to match line 1. Adding a screenshot plus sidecar is therefore enough to cover it. On a mismatch
- * the reading is written to {@code <name>.actual.txt} (git-ignored) so the two can be diffed.
+ * then feeds the same-named image through the shipping pipeline ({@code Recognition.readForPlayer},
+ * which recognises the frame and then orients it for the player) and requires the reading to match
+ * line 1 — so a capture taken with red at the top is covered through the exact step the app runs,
+ * not through a second orientation rule kept only for tests. Adding a screenshot plus sidecar is
+ * therefore enough to cover it. On a mismatch the reading is written to {@code <name>.actual.txt}
+ * (git-ignored) so the two can be diffed.
  */
 public class ReferenceSidecarTest {
 
@@ -81,11 +88,12 @@ public class ReferenceSidecarTest {
                 continue;
             }
 
-            Fixtures.Reference ref = Fixtures.readEitherOrientation(image);
-            if (!board.equals(ref.board())) {
-                File actual = writeActual(sidecar, ref);
+            BoardReading reading = readProduction(image);
+            String read = reading.toFen().split("\\s+")[0];
+            if (!board.equals(read)) {
+                File actual = writeActual(sidecar, reading);
                 problems.add(String.format("%s: sidecar says %s but %s reads %s (wrote %s)",
-                        sidecar.getName(), board, image.getName(), ref.board(), actual.getName()));
+                        sidecar.getName(), board, image.getName(), read, actual.getName()));
             }
         }
 
@@ -123,27 +131,37 @@ public class ReferenceSidecarTest {
         return name.substring(0, name.length() - ".txt".length());
     }
 
+    /** Read the image the way the app does: recognise, then orient for the player. */
+    private static BoardReading readProduction(File image) {
+        Mat frame = Fixtures.decode(image);
+        try {
+            return Recognition.readForPlayer(Fixtures.recogniser(), frame, BoardGeometry.DEFAULT);
+        } finally {
+            frame.release();
+        }
+    }
+
     /** Write the recognised position in the sidecar format, for diffing against the golden file. */
-    private static File writeActual(File sidecar, Fixtures.Reference ref) {
+    private static File writeActual(File sidecar, BoardReading reading) {
         File actual = new File(sidecar.getParentFile(), baseName(sidecar) + ".actual.txt");
         try {
-            Files.write(actual.toPath(), render(ref).getBytes(StandardCharsets.UTF_8));
+            Files.write(actual.toPath(), render(reading).getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
         return actual;
     }
 
-    private static String render(Fixtures.Reference ref) {
+    private static String render(BoardReading reading) {
         StringBuilder sb = new StringBuilder();
-        sb.append(ref.reading.toFen()).append("\n\n");
+        sb.append(reading.toFen()).append("\n\n");
         for (int r = 0; r < 10; r++) {
             sb.append(String.format("%2d ", r));
             for (int f = 0; f < 9; f++) {
                 if (f > 0) {
                     sb.append(' ');
                 }
-                CellReading cell = Fixtures.cellAt(ref.reading, f, r);
+                CellReading cell = Fixtures.cellAt(reading, f, r);
                 sb.append(cell != null && cell.code != null ? BoardRenderer.glyph(cell.code) : EMPTY);
             }
             sb.append('\n');

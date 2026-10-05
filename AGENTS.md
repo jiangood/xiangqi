@@ -87,7 +87,9 @@ Run from the repo root with the Gradle wrapper.
   step. Recognition has to survive 720–1440 px widths (`readsTheSamePositionAtTheScalesScreensUse`).
 - Orientation is decided only by the confinement rule (general/advisors stay in the palace,
   elephants can't cross the river); chariots/cannons/pawns may be anywhere. There is no manual
-  orientation switch, on purpose.
+  orientation switch, on purpose. It is applied at one place, `Recognition.readForPlayer`
+  (recognise, then `BoardValidator.forPlayer`); the UI, the capture service and the JVM tests all
+  call it, so dropping the step fails `ReferenceSidecarTest` and `BlackAtTheBottomTest`.
 - Glyph rendering has one table (`BoardRenderer.glyph`); the sidecar test reuses it rather than
   defining a second copy.
 
@@ -103,6 +105,11 @@ Run from the repo root with the Gradle wrapper.
 - `libpikafish.so` and `pikafish.nnue` are a matched pair from one Pikafish release; swapping the
   network is rejected ("Network evaluation parameters compatible with the engine must be
   available"). The on-device cache is keyed on the network **SHA-256**, not its length.
+- An engine recommendation becomes a move through `engine/Uci.toMove`, which requires the move to
+  be a member of `Position.legalMoves()`. Do **not** gate on `Position.isLegal` — that only rejects
+  a move that leaves the generals facing, so a rook moving diagonally or a zero-length move would
+  pass. `UciTest` pins this, and `EngineRecommendationTest` runs a real desktop Pikafish when one is
+  installed (it skips otherwise, since CI ships no host engine).
 - `lint` is intentionally disabled; don't re-enable it to "fix" the build.
 
 ## CI

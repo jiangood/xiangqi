@@ -85,7 +85,7 @@
 
 用 `app` 的 JVM 单元测试在桌面 JVM 上跑**真实的识别代码 + 真实模板 + 真实截图**验证（桌面版 OpenCV 的 Java API 与 Android AAR 一致，只是原生库各自注册自己的绑定，所以跑的就是手机上的那份源码）。
 
-截图放在 `app/src/test/resources/val/`（验证集）。识别本身对不对由断言负责，其中 `ReferenceSidecarTest` 走 **每一个** `val/*.txt` 侧车：侧车是同名截图的一份「FEN + 文字盘面」，识别结果必须与 FEN 逐格一致，不一致时写 `.actual.txt`（git-ignored）供比对——**丢一张截图加侧车就自动被覆盖，不用改测试**。侧车的文字盘面用与 `BoardRenderer.glyph` 同一张字形表渲染，棋盘下方断言逐格比对：
+截图放在 `app/src/test/resources/val/`（验证集）。识别本身对不对由断言负责，其中 `ReferenceSidecarTest` 走 **每一个** `val/*.txt` 侧车：侧车是同名截图的一份「FEN + 文字盘面」，识别结果必须与 FEN 逐格一致，不一致时写 `.actual.txt`（git-ignored）供比对——**丢一张截图加侧车就自动被覆盖，不用改测试**。识别走的是生产入口 `Recognition.readForPlayer`（先识别，再按截图下方的玩家定朝向），所以红方在上的截图也是经真实路径校验，而不是测试侧另判一次。侧车的文字盘面用与 `BoardRenderer.glyph` 同一张字形表渲染，棋盘下方断言逐格比对：
 
 | 验证 | 内容 | 结果 |
 |---|---|---|
@@ -96,6 +96,7 @@
 | 几何容差 | 原点偏移 (4px, 2px) + 步长 ×1.002 | 重拟合后仍读出 32 子 |
 | 旋转容差 | 截图旋转 0.5° / 1.0° / 1.5° / 2.0° | 仿射重拟合后仍精确读出 32 子 |
 | 通道顺序 | 用 Android 的输入顺序（ARGB_8888 → RGBA）喂同一张图 | 与桌面 BGR 逐子一致 |
+| 引擎推荐 | 真实桌面 Pikafish（存在才跑，缺则 skip）搜索开局/合法回合/两张开局截图，推荐走法必须落在 `legalMoves()` 内 | 通过 |
 
 `val/` 里还有几张点住棋子时的真机截图 `picked_up_pawn.png`、`picked_up_general.png`（1.0.11 的「拿起」回归用）和红色在上、悬浮窗报「未找到红帅」的 `红帅未识别.png`（1.0.13）。批量扫描（`references()` 与开局/残局断言）只收 `.jpg`，其余 `.png` 由各自的回归测试或侧车单独读取，不参与批量扫描。
 
@@ -158,11 +159,11 @@
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest   # 78 个 JVM 单元测试（含真实识别验证）
+.\gradlew.bat :app:testDebugUnitTest   # 88 个 JVM 单元测试（含真实识别验证）
 .\gradlew.bat :app:assembleDebug
 ```
 
-`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜）、黑方在下时按黑方给招、照面将军判定、识别结果校验（缺将/超子/朝向反了），以及在桌面 JVM 上跑 `BoardRecogniser` 本体。
+`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜；`val/` 里每张红方在上的截图都经生产入口 `Recognition.readForPlayer` 翻正、以黑方为行棋方且走法可走）、照面将军判定、识别结果校验（缺将/超子/朝向反了）、引擎 UCI 输出的合法性闸门（`Uci.toMove` 要求落在 `legalMoves()` 内，拒绝斜走的车/零步/空起点，见 `UciTest`），以及在桌面 JVM 上跑 `BoardRecogniser` 本体；本机装有桌面 Pikafish 时另跑 `EngineRecommendationTest`。
 
 识别验证用桌面 OpenCV（`org.openpnp:opencv`）跑真实模板与 `val/` 里的真实截图。`app/build.gradle.kts` 在 `test*` 配置上排除了 Android 的 `org.opencv:opencv` AAR——两套 `org.opencv.*` 会抢同一个原生库的注册，必须只留桌面绑定。测试间的公共部分（模板加载、图片解码、合法性规则、ASCII 盘面）都收在 `verify/Fixtures.java`，判定规则只有一份。
 

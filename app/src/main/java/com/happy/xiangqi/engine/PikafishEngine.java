@@ -19,7 +19,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * Runs the bundled Pikafish binary (UCI) as a child process.
@@ -58,8 +57,6 @@ public class PikafishEngine {
 
     /** Fixed per-move search budget. The home screen no longer exposes this. */
     public static final long THINK_TIME_MS = 1200L;
-
-    private static final Pattern RE_UCI = Pattern.compile("^[a-i][0-9][a-i][0-9]$");
 
     private final Context context;
     private Process process;
@@ -325,7 +322,7 @@ public class PikafishEngine {
         pos.setFen(fen);
         MoveAdvice best = null;
         if (pvBest != null) {
-            Integer mv = uciToMove(pvBest.uci, pos);
+            Integer mv = Uci.toMove(pvBest.uci, pos);
             if (mv != null) {
                 best = new MoveAdvice(mv, pvBest.uci, Notation.toChinese(pos, mv),
                         pvBest.scoreCp, pvBest.mateIn, pvBest.pv, null);
@@ -334,7 +331,7 @@ public class PikafishEngine {
         // The bestmove line is authoritative when it disagrees with the last info line
         // (the search can be cut off before that pv is complete).
         if (bestMove != null && (best == null || !bestMove.equals(best.uci))) {
-            Integer mv = uciToMove(bestMove, pos);
+            Integer mv = Uci.toMove(bestMove, pos);
             if (mv != null) {
                 best = new MoveAdvice(mv, bestMove, Notation.toChinese(pos, mv),
                         null, null, Collections.singletonList(bestMove), ponder);
@@ -484,31 +481,11 @@ public class PikafishEngine {
         }
         List<String> out = new ArrayList<>();
         for (String token : line.substring(p + 4).split(" ")) {
-            if (RE_UCI.matcher(token).matches()) {
+            if (Uci.isMove(token)) {
                 out.add(token);
             }
         }
         return out;
-    }
-
-    private static Integer uciToMove(String uci, Position pos) {
-        if (uci == null || uci.length() < 4) {
-            return null;
-        }
-        int ff = uci.charAt(0) - 'a';
-        int fr = 9 - (uci.charAt(1) - '0');
-        int tf = uci.charAt(2) - 'a';
-        int tr = 9 - (uci.charAt(3) - '0');
-        if (ff < 0 || ff > 8 || tf < 0 || tf > 8 || fr < 0 || fr > 9 || tr < 0 || tr > 9) {
-            return null;
-        }
-        int from = Board.sq(ff, fr);
-        int to = Board.sq(tf, tr);
-        if (pos.board[from] == Piece.EMPTY) {
-            return null;
-        }
-        int m = Move.make(from, to);
-        return pos.isLegal(m) ? m : null;
     }
 
     public static int defaultThreads() {

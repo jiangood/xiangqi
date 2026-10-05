@@ -38,6 +38,7 @@ import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRecogniser;
 import com.happy.xiangqi.vision.BoardRenderer;
 import com.happy.xiangqi.vision.BoardValidator;
+import com.happy.xiangqi.vision.Recognition;
 import com.happy.xiangqi.vision.CellReading;
 
 import org.opencv.core.Mat;
@@ -336,8 +337,8 @@ public class CaptureService extends Service {
         BoardReading reading;
         Mat mat = BmpMat.toMat(bmp);
         try {
-            reading = BoardValidator.forPlayer(recogniser().recognise(
-                    mat, true, Advisor.getSettings().geometry(), false));
+            reading = Recognition.readForPlayer(
+                    recogniser(), mat, Advisor.getSettings().geometry());
         } finally {
             mat.release();
         }
@@ -431,8 +432,8 @@ public class CaptureService extends Service {
         BoardReading reading;
         Mat mat = BmpMat.toMat(bmp);
         try {
-            reading = BoardValidator.forPlayer(recogniser().recognise(
-                    mat, true, Advisor.getSettings().geometry(), false));
+            reading = Recognition.readForPlayer(
+                    recogniser(), mat, Advisor.getSettings().geometry());
         } finally {
             mat.release();
         }
