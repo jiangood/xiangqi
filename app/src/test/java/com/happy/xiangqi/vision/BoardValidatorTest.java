@@ -4,6 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.happy.xiangqi.engine.Piece;
+import com.happy.xiangqi.engine.Position;
+
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -241,6 +244,50 @@ public class BoardValidatorTest {
         assertFalse("nothing to fix here", redAtBottom.flipped);
         assertTrue("red is at the bottom, so red is to move: " + redAtBottom.toFen(),
                 redAtBottom.toFen().contains(" w "));
+    }
+
+    private static final String START_FEN =
+            "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1";
+
+    /**
+     * The side that just moved is read off the board change, which is what lets auto-advice wait
+     * for the player's turn instead of re-answering while the opponent moves.
+     */
+    @Test
+    public void aMoveIsAttributedToTheSideThatMadeIt() {
+        Position red = new Position();
+        red.setFen(START_FEN);
+        assertTrue(red.applyUci("b2e2")); // 炮二平五
+        assertEquals(Piece.RED, BoardValidator.sideThatMoved(START_FEN, red.fen()));
+
+        Position black = new Position();
+        black.setFen(START_FEN);
+        assertTrue(black.applyUci("h7e7")); // 炮8平5
+        assertEquals(Piece.BLACK, BoardValidator.sideThatMoved(START_FEN, black.fen()));
+    }
+
+    /** A capture changes squares of both colours; the capturer is still the side that moved. */
+    @Test
+    public void aCaptureIsAttributedToTheCapturer() {
+        String prev = "4k4/9/9/9/r8/4p4/9/9/9/R3K4 w - - 0 1";
+        Position pos = new Position();
+        pos.setFen(prev);
+        assertTrue(pos.applyUci("a0a5")); // red rook takes the black rook on the a-file
+        assertEquals(Piece.RED, BoardValidator.sideThatMoved(prev, pos.fen()));
+    }
+
+    @Test
+    public void anUnchangedOrMultiPlyBoardNamesNoMover() {
+        // Same pieces, different side field: no move happened.
+        assertEquals(-1, BoardValidator.sideThatMoved(
+                START_FEN, START_FEN.replace(" w ", " b ")));
+
+        // Two plies at once cannot be pinned to one side.
+        Position both = new Position();
+        both.setFen(START_FEN);
+        assertTrue(both.applyUci("b2e2"));
+        assertTrue(both.applyUci("h7e7"));
+        assertEquals(-1, BoardValidator.sideThatMoved(START_FEN, both.fen()));
     }
 
     private static Map<Integer, String> mirror(Map<Integer, String> codes) {

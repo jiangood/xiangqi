@@ -30,6 +30,7 @@ import androidx.core.app.NotificationCompat;
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
+import com.happy.xiangqi.engine.Piece;
 import com.happy.xiangqi.engine.PikafishEngine;
 import com.happy.xiangqi.ui.MainActivity;
 import com.happy.xiangqi.vision.AndroidTemplateSource;
@@ -61,6 +62,8 @@ public class CaptureService extends Service {
     private static final int DEFAULT_THREADS = 2;
     /** How often the auto-advice loop looks at the screen, in ms. */
     private static final long AUTO_INTERVAL_MS = 1500L;
+    /** Sentinel for "the side to move has not been worked out yet". */
+    private static final int UNKNOWN_SIDE = -1;
 
     public static final String ACTION_START = "com.happy.xiangqi.START_CAPTURE";
     public static final String ACTION_STOP = "com.happy.xiangqi.STOP_CAPTURE";
@@ -88,7 +91,14 @@ public class CaptureService extends Service {
 
     /** The position the auto loop last advised on; a repeat of it is left alone. */
     private String lastAutoFen;
-    /** Edge detector so enabling auto-advice clears {@link #lastAutoFen} exactly once. */
+    /**
+     * Piece placement (the first FEN field) of the previous auto frame, and the side worked out
+     * to be to move on it. Comparing a frame with the one before it tells whose turn it is, so
+     * the player is only answered when the game is actually waiting on them.
+     */
+    private String lastAutoPlacement;
+    private int lastAutoToMove = UNKNOWN_SIDE;
+    /** Edge detector so enabling auto-advice clears the auto state exactly once. */
     private boolean autoWasEnabled = false;
 
     /** Polls the screen while auto-advice is on; reschedules itself for the service's life. */
@@ -239,6 +249,8 @@ public class CaptureService extends Service {
         if (enabled && !autoWasEnabled) {
             // Advise on the first frame after enabling, even if it matches the last position.
             lastAutoFen = null;
+            lastAutoPlacement = null;
+            lastAutoToMove = UNKNOWN_SIDE;
             if (overlay != null) {
                 // Drop a stale move from the previous session so the caption starts clean.
                 overlay.clearAdvice();
@@ -452,10 +464,21 @@ public class CaptureService extends Service {
             return;
         }
 
-        String fen = reading.toFen();
+        // Step 2: the player is the side at the bottom of the screen, and auto-advice only
+        // answers on their own turn. Whose turn it is comes from the change since the previous
+        // frame: the side that just moved is the side that is not to move. Without this the
+        // loop kept re-answering for the player while the opponent was the one moving, so the
+        // caption showed the same move over and over.
+        if (auto) {
+            boolean userRed = reading.redSideToMove;
+            if (nextAutoSide(placementOf(reading.toFen()), userRed)
+                    != (userRed ? Piece.RED : Piece.BLACK)) {
+                autoIdleBubble();
+                return;
+            }
+        }
 
-        // Step 2: in auto mode only a position that differs from the last advised one is worth
-        // a search. The player's own move and the opponent's reply both land here as a change.
+        String fen = reading.toFen();
         if (auto && fen.equals(lastAutoFen)) {
             autoIdleBubble();
             return;
@@ -504,6 +527,40 @@ public class CaptureService extends Service {
             // Keeps the last recommended move on screen rather than a generic caption.
             overlay.showAutoIdle();
         }
+    }
+
+    /**
+     * The side to move on the frame whose placement is {@code placement}. That is the opposite
+     * of whichever side {@link BoardValidator#sideThatMoved} pins the change on. When the change
+     * cannot be pinned to one move (an unchanged board, a misread, or several plies at once) the
+     * previous answer is kept, so a bad frame neither invents a turn nor flips the caption.
+     */
+    private int nextAutoSide(String placement, boolean userRed) {
+        int toMove;
+        if (lastAutoPlacement == null) {
+            // Nothing to compare against yet: trust the orientation for this one frame.
+            toMove = userRed ? Piece.RED : Piece.BLACK;
+        } else {
+            int mover = BoardValidator.sideThatMoved(lastAutoPlacement, placement);
+            if (mover == Piece.RED) {
+                toMove = Piece.BLACK;
+            } else if (mover == Piece.BLACK) {
+                toMove = Piece.RED;
+            } else if (lastAutoToMove != UNKNOWN_SIDE) {
+                toMove = lastAutoToMove;
+            } else {
+                toMove = userRed ? Piece.RED : Piece.BLACK;
+            }
+        }
+        lastAutoPlacement = placement;
+        lastAutoToMove = toMove;
+        return toMove;
+    }
+
+    /** First FEN field: the piece rows, with no side or move counters. */
+    private static String placementOf(String fen) {
+        int space = fen.indexOf(' ');
+        return space < 0 ? fen : fen.substring(0, space);
     }
 
     /** Sanity checks on a recognised board. */
@@ -584,6 +641,8 @@ public class CaptureService extends Service {
         running = false;
         autoWasEnabled = false;
         lastAutoFen = null;
+        lastAutoPlacement = null;
+        lastAutoToMove = UNKNOWN_SIDE;
         if (handler != null) {
             handler.removeCallbacks(autoTick);
         }
