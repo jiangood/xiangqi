@@ -8,6 +8,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.ScaleXSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -194,7 +198,7 @@ public class OverlayController {
     }
 
     /** Update the small caption under the button. */
-    public void showBubble(String text) {
+    public void showBubble(CharSequence text) {
         handler.post(() -> {
             ensureButton();
             if (status != null) {
@@ -210,9 +214,10 @@ public class OverlayController {
     }
 
     /**
-     * Show the recommendation in the caption under the floating button: the best move, one
-     * alternative (MultiPV runner-up), and the FEN of the position that was read. The caption
-     * wraps, so the whole report fits without a second window covering the game.
+     * Show the recommendation in the caption under the floating button: the best move and the
+     * MultiPV runner-up on one line, then the FEN of the position that was read. The FEN shares
+     * the caption's width, so it is drawn a little smaller and horizontally compressed to stay
+     * on a single line rather than wrapping.
      */
     public void showAdvice(Analysis analysis) {
         MoveAdvice best = analysis.best;
@@ -220,16 +225,22 @@ public class OverlayController {
             showBubble("引擎没有给出走法");
             return;
         }
-        StringBuilder sb = new StringBuilder();
+        SpannableStringBuilder sb = new SpannableStringBuilder();
         sb.append("推荐：").append(best.chinese).append(' ').append(best.scoreText());
         MoveAdvice alt = firstAlternative(analysis);
         if (alt != null) {
-            sb.append('\n').append("备选：").append(alt.chinese).append(' ').append(alt.scoreText());
+            sb.append("　备选：").append(alt.chinese).append(' ').append(alt.scoreText());
         }
         if (analysis.fen != null && !analysis.fen.isEmpty()) {
-            sb.append('\n').append("FEN：").append(analysis.fen);
+            sb.append('\n');
+            int start = sb.length();
+            sb.append(analysis.fen);
+            sb.setSpan(new RelativeSizeSpan(0.85f), start, sb.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new ScaleXSpan(0.8f), start, sb.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        showBubble(sb.toString());
+        showBubble(sb);
     }
 
     /** The first ranked candidate that differs from the recommended move, or null. */
