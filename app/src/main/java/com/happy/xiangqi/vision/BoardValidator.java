@@ -145,55 +145,6 @@ public final class BoardValidator {
     }
 
     /**
-     * Which side's single move turns {@code prevFen}'s placement into {@code curFen}'s: the
-     * move generation is run for both sides and the resulting board compared square by square.
-     *
-     * <p>Returns {@link Piece#RED} or {@link Piece#BLACK}, or {@code -1} when nothing can be
-     * concluded — the two placements are equal, no legal move accounts for the change (a
-     * misread, or more than one ply elapsed), or both sides could have produced it. Callers use
-     * this to learn whose turn it is: the side that just moved is the side that is <em>not</em>
-     * to move. Deriving the mover this way also gets captures right, where both colours change.
-     */
-    public static int sideThatMoved(String prevFen, String curFen) {
-        String prev = placementOf(prevFen);
-        String cur = placementOf(curFen);
-        if (prev == null || cur == null || prev.equals(cur)) {
-            return -1;
-        }
-        int found = -1;
-        for (int side = Piece.RED; side <= Piece.BLACK; side++) {
-            if (reachableInOneMove(prev, side, cur)) {
-                if (found != -1) {
-                    return -1; // both readings work: no evidence which side moved
-                }
-                found = side;
-            }
-        }
-        return found;
-    }
-
-    private static String placementOf(String fen) {
-        String[] parts = fen == null ? new String[0] : fen.trim().split(" ");
-        return parts.length == 0 ? null : parts[0];
-    }
-
-    private static boolean reachableInOneMove(String prevPlacement, int side, String curPlacement) {
-        Position pos = new Position();
-        if (!pos.setFen(prevPlacement + (side == Piece.RED ? " w" : " b") + " - - 0 1")) {
-            return false;
-        }
-        for (int move : pos.legalMoves()) {
-            pos.makeMove(move);
-            boolean match = curPlacement.equals(placementOf(pos.fen()));
-            pos.unmakeMove();
-            if (match) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * True when no piece stands where the rules say it can never stand.
      *
      * <ul>

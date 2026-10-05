@@ -58,7 +58,7 @@
 
 **3. 悬浮按钮实时支招**
 
-主界面点「启动捕获并开始支招」→ 允许录屏和悬浮窗权限 → 对局中点悬浮按钮取建议，走法以文字卡片显示（推荐走法 + 评分/深度）。适合连续对弈时用。
+主界面点「启动捕获并开始支招」→ 允许录屏和悬浮窗权限 → 对局中点悬浮按钮取建议。按钮下方的小字提示给出推荐走法与一手备选（各带评分），并附上识别到的 FEN；识别失败时显示失败原因。走法只在点按钮时计算，不再自动轮询。适合连续对弈时用。
 
 ## 首次使用：先校准
 
@@ -159,7 +159,7 @@
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest   # 88 个 JVM 单元测试（含真实识别验证）
+.\gradlew.bat :app:testDebugUnitTest   # 86 个 JVM 单元测试（含真实识别验证）
 .\gradlew.bat :app:assembleDebug
 ```
 

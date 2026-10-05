@@ -56,8 +56,6 @@ public class OverlayController {
     private View button;
     private TextView status;
     private FrameLayout adviceLayer;
-    /** Last recommended move, kept so the caption can return to it between auto-advice passes. */
-    private String adviceText;
 
     private float downX;
     private float downY;
@@ -212,32 +210,43 @@ public class OverlayController {
     }
 
     /**
-     * Show the recommended move in the caption under the floating button. The move is one line,
-     * and the standalone bottom card is gone: the caption is always visible and wrapping, so the
-     * move does not need a second window covering the game.
+     * Show the recommendation in the caption under the floating button: the best move, one
+     * alternative (MultiPV runner-up), and the FEN of the position that was read. The caption
+     * wraps, so the whole report fits without a second window covering the game.
      */
     public void showAdvice(Analysis analysis) {
         MoveAdvice best = analysis.best;
         if (best == null || best.chinese == null || best.chinese.isEmpty()) {
-            adviceText = null;
             showBubble("引擎没有给出走法");
             return;
         }
-        adviceText = "推荐：" + best.chinese;
-        showBubble(adviceText);
+        StringBuilder sb = new StringBuilder();
+        sb.append("推荐：").append(best.chinese).append(' ').append(best.scoreText());
+        MoveAdvice alt = firstAlternative(analysis);
+        if (alt != null) {
+            sb.append('\n').append("备选：").append(alt.chinese).append(' ').append(alt.scoreText());
+        }
+        if (analysis.fen != null && !analysis.fen.isEmpty()) {
+            sb.append('\n').append("FEN：").append(analysis.fen);
+        }
+        showBubble(sb.toString());
     }
 
-    /**
-     * Caption for the auto-advice idle state. The last move is left up rather than replaced by a
-     * generic caption, so it stays readable while the loop keeps polling an unchanged board.
-     */
-    public void showAutoIdle() {
-        showBubble(adviceText != null ? adviceText : "自动支招中");
-    }
-
-    /** Drop the remembered move, e.g. when auto-advice is switched on for a fresh session. */
-    public void clearAdvice() {
-        adviceText = null;
+    /** The first ranked candidate that differs from the recommended move, or null. */
+    private static MoveAdvice firstAlternative(Analysis analysis) {
+        MoveAdvice best = analysis.best;
+        for (MoveAdvice candidate : analysis.candidates) {
+            if (candidate == best || candidate.uci == null || candidate.uci.isEmpty()) {
+                continue;
+            }
+            if (best != null && candidate.uci.equals(best.uci)) {
+                continue;
+            }
+            if (candidate.chinese != null && !candidate.chinese.isEmpty()) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /**

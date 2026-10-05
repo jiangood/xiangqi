@@ -19,6 +19,8 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Runs the bundled Pikafish binary (UCI) as a child process.
@@ -37,7 +39,6 @@ import java.util.List;
  * output. The lifecycle methods are therefore synchronized on the instance; {@link #close()}
  * waits for an in-flight search (bounded by its {@code movetime}) before tearing the process
  * down, so a teardown on another thread can no longer null the streams out from under a search.
- * Auto-advice searches almost continuously, which is exactly when that race used to fire.
  */
 public class PikafishEngine {
 
@@ -243,24 +244,40 @@ public class PikafishEngine {
 
     // ---------------------------------------------------------------- analyse
     public Analysis analyse(String fen, long timeMs) {
-        return analyse(fen, timeMs, 24, Collections.<String>emptyList());
+        return analyse(fen, timeMs, 24, Collections.<String>emptyList(), 1);
     }
 
     public Analysis analyse(String fen, long timeMs, int maxDepth) {
-        return analyse(fen, timeMs, maxDepth, Collections.<String>emptyList());
+        return analyse(fen, timeMs, maxDepth, Collections.<String>emptyList(), 1);
+    }
+
+    public Analysis analyse(String fen, long timeMs, int maxDepth, int multiPv) {
+        return analyse(fen, timeMs, maxDepth, Collections.<String>emptyList(), multiPv);
     }
 
     /**
      * Search {@code fen}. If {@code moves} is non-empty only those root moves are considered
      * (used to rule out a repetition of the game just played).
      */
-    public synchronized Analysis analyse(String fen, long timeMs, int maxDepth, List<String> moves) {
+    public Analysis analyse(String fen, long timeMs, int maxDepth, List<String> moves) {
+        return analyse(fen, timeMs, maxDepth, moves, 1);
+    }
+
+    /**
+     * Search {@code fen}, asking the engine for {@code multiPv} ranked candidates. The returned
+     * {@link Analysis} carries them best-first in {@link Analysis#candidates}; {@code best} is the
+     * first. A value of 1 is a plain single-PV search.
+     */
+    public synchronized Analysis analyse(String fen, long timeMs, int maxDepth,
+                                         List<String> moves, int multiPv) {
         long t0 = System.currentTimeMillis();
         if (!ready) {
             throw new IllegalStateException("引擎未就绪");
         }
+        int pvCount = Math.max(1, multiPv);
         command("stop");
         drain();
+        command("setoption name MultiPV value " + pvCount);
         command("position fen " + fen);
         StringBuilder go = new StringBuilder();
         go.append("go movetime ").append(Math.max(timeMs, 200));
@@ -273,7 +290,9 @@ public class PikafishEngine {
         }
         command(go.toString());
 
-        MoveAdvice pvBest = null;
+        // Keep the last-seen line per multipv index: the deepest report for that index wins.
+        // Without MultiPV the field is absent and everything lands under index 1.
+        Map<Integer, MoveAdvice> byIndex = new TreeMap<>();
         String bestMove = null;
         String ponder = null;
         long nodes = 0L;
@@ -301,14 +320,16 @@ public class PikafishEngine {
                 int[] score = parseScore(line);
                 List<String> pv = parsePv(line);
                 if (!pv.isEmpty()) {
-                    pvBest = new MoveAdvice(
+                    Integer mpv = parseInt(line, "multipv");
+                    int index = mpv != null ? mpv : 1;
+                    byIndex.put(index, new MoveAdvice(
                             0,
                             pv.get(0),
                             "",
                             score != null ? score[0] : null,
                             score != null ? score[1] : null,
                             pv
-                    );
+                    ));
                 }
             } else if (line.startsWith("bestmove")) {
                 String[] parts = line.split(" ");
@@ -320,32 +341,37 @@ public class PikafishEngine {
 
         Position pos = new Position();
         pos.setFen(fen);
-        MoveAdvice best = null;
-        if (pvBest != null) {
-            Integer mv = Uci.toMove(pvBest.uci, pos);
+        List<MoveAdvice> candidates = new ArrayList<>();
+        for (MoveAdvice raw : byIndex.values()) {
+            Integer mv = Uci.toMove(raw.uci, pos);
             if (mv != null) {
-                best = new MoveAdvice(mv, pvBest.uci, Notation.toChinese(pos, mv),
-                        pvBest.scoreCp, pvBest.mateIn, pvBest.pv, null);
+                candidates.add(new MoveAdvice(mv, raw.uci, Notation.toChinese(pos, mv),
+                        raw.scoreCp, raw.mateIn, raw.pv, null));
             }
         }
         // The bestmove line is authoritative when it disagrees with the last info line
         // (the search can be cut off before that pv is complete).
-        if (bestMove != null && (best == null || !bestMove.equals(best.uci))) {
+        if (bestMove != null && (candidates.isEmpty() || !bestMove.equals(candidates.get(0).uci))) {
             Integer mv = Uci.toMove(bestMove, pos);
             if (mv != null) {
-                best = new MoveAdvice(mv, bestMove, Notation.toChinese(pos, mv),
-                        null, null, Collections.singletonList(bestMove), ponder);
+                candidates.add(0, new MoveAdvice(mv, bestMove, Notation.toChinese(pos, mv),
+                        null, null, Collections.singletonList(bestMove), ponder));
             }
         }
-        if (best != null) {
+        if (!candidates.isEmpty()) {
+            MoveAdvice b = candidates.get(0);
             String p = ponder != null && !ponder.trim().isEmpty() && !"(none)".equals(ponder)
                     ? ponder : null;
-            best = new MoveAdvice(best.move, best.uci, best.chinese, best.scoreCp, best.mateIn,
-                    best.pv, p);
+            if (p != null && b.ponderUci == null) {
+                candidates.set(0, new MoveAdvice(b.move, b.uci, b.chinese,
+                        b.scoreCp, b.mateIn, b.pv, p));
+            }
         }
+        MoveAdvice best = candidates.isEmpty() ? null : candidates.get(0);
         return new Analysis(
                 fen,
                 best,
+                candidates,
                 bestDepth,
                 nodes,
                 engineId,

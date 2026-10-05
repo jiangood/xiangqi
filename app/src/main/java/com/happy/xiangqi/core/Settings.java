@@ -40,15 +40,6 @@ public class Settings {
         sp.edit().putInt("float_x", x).putInt("float_y", y).apply();
     }
 
-    /** Keep analysing every time a screenshot is taken, or only when tapped. */
-    public boolean isAutoAnalyse() {
-        return sp.getBoolean("auto", false);
-    }
-
-    public void setAutoAnalyse(boolean v) {
-        sp.edit().putBoolean("auto", v).apply();
-    }
-
     public int getEngineThreads() {
         return sp.getInt("threads", 0);
     }

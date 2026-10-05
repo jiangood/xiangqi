@@ -30,7 +30,6 @@ import androidx.core.app.NotificationCompat;
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
-import com.happy.xiangqi.engine.Piece;
 import com.happy.xiangqi.engine.PikafishEngine;
 import com.happy.xiangqi.ui.MainActivity;
 import com.happy.xiangqi.vision.AndroidTemplateSource;
@@ -61,10 +60,8 @@ public class CaptureService extends Service {
     private static final String CHANNEL_ID = "capture";
     private static final int NOTIFICATION_ID = 4711;
     private static final int DEFAULT_THREADS = 2;
-    /** How often the auto-advice loop looks at the screen, in ms. */
-    private static final long AUTO_INTERVAL_MS = 1500L;
-    /** Sentinel for "the side to move has not been worked out yet". */
-    private static final int UNKNOWN_SIDE = -1;
+    /** Ask the engine for the best move plus one alternative, shown under the floating button. */
+    private static final int MULTI_PV = 2;
 
     public static final String ACTION_START = "com.happy.xiangqi.START_CAPTURE";
     public static final String ACTION_STOP = "com.happy.xiangqi.STOP_CAPTURE";
@@ -86,28 +83,6 @@ public class CaptureService extends Service {
     private OverlayController overlay;
     private volatile boolean busy = false;
     private Handler handler;
-
-    /** True once the projection is live, so the home screen knows the toggle is available. */
-    private static volatile boolean running = false;
-
-    /** The position the auto loop last advised on; a repeat of it is left alone. */
-    private String lastAutoFen;
-    /**
-     * Piece placement (the first FEN field) of the previous auto frame, and the side worked out
-     * to be to move on it. Comparing a frame with the one before it tells whose turn it is, so
-     * the player is only answered when the game is actually waiting on them.
-     */
-    private String lastAutoPlacement;
-    private int lastAutoToMove = UNKNOWN_SIDE;
-    /** Edge detector so enabling auto-advice clears the auto state exactly once. */
-    private boolean autoWasEnabled = false;
-
-    /** Polls the screen while auto-advice is on; reschedules itself for the service's life. */
-    private final Runnable autoTick = this::onAutoTick;
-
-    public static boolean isRunning() {
-        return running;
-    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -191,9 +166,6 @@ public class CaptureService extends Service {
         if (overlay != null) {
             overlay.showBubble("点击识别");
         }
-        running = true;
-        handler.removeCallbacks(autoTick);
-        handler.postDelayed(autoTick, AUTO_INTERVAL_MS);
         Log.i(TAG, "ready at " + w + "x" + h);
     }
 
@@ -227,60 +199,13 @@ public class CaptureService extends Service {
         busy = true;
         executor.execute(() -> {
             try {
-                runPipeline(false);
+                runPipeline();
             } catch (Throwable t) {
                 Log.e(TAG, "pipeline failed", t);
                 if (overlay != null) {
                     overlay.showMessage("出错了：" +
                             (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
                 }
-            } finally {
-                busy = false;
-            }
-        });
-    }
-
-    /**
-     * One beat of the auto-advice loop. Runs on the service handler thread, so the settings read
-     * is cheap and the capture is handed to the executor. Toggling the setting on or off is seen
-     * here; the loop itself always runs so the button can flip it at any time.
-     */
-    private void onAutoTick() {
-        boolean enabled = Advisor.getSettings() != null && Advisor.getSettings().isAutoAnalyse();
-        if (enabled && !autoWasEnabled) {
-            // Advise on the first frame after enabling, even if it matches the last position.
-            lastAutoFen = null;
-            lastAutoPlacement = null;
-            lastAutoToMove = UNKNOWN_SIDE;
-            if (overlay != null) {
-                // Drop a stale move from the previous session so the caption starts clean.
-                overlay.clearAdvice();
-                overlay.showAutoIdle();
-            }
-        } else if (!enabled && autoWasEnabled) {
-            if (overlay != null) {
-                overlay.showBubble("点击识别");
-            }
-        }
-        autoWasEnabled = enabled;
-        if (enabled && !busy && imageReader != null) {
-            onAutoCaptureRequested();
-        }
-        handler.postDelayed(autoTick, AUTO_INTERVAL_MS);
-    }
-
-    /** Auto-advice beat: same pipeline, but only a changed, valid board reaches the engine. */
-    private void onAutoCaptureRequested() {
-        if (busy) {
-            return;
-        }
-        busy = true;
-        executor.execute(() -> {
-            try {
-                runPipeline(true);
-            } catch (Throwable t) {
-                // A single bad frame must not kill the last-known position or the loop.
-                Log.e(TAG, "auto pipeline failed", t);
             } finally {
                 busy = false;
             }
@@ -402,29 +327,24 @@ public class CaptureService extends Service {
     /**
      * Screenshot -&gt; recognise -&gt; validate -&gt; search -&gt; advise.
      *
-     * <p>In {@code auto} mode the same pipeline runs, but quietly: a frame whose board is
-     * invalid or whose position matches the one already advised on is dropped without touching
-     * the overlay or the engine. That two-step gate — the board must first be valid, then the
-     * position must differ — is what keeps the engine idle while the player is still thinking.
+     * <p>Run once per tap of the floating button. A frame whose board cannot be validated is
+     * dumped for inspection and reported on the caption instead of being sent to the engine.
      */
-    private void runPipeline(boolean auto) {
+    private void runPipeline() {
         ImageReader reader = imageReader;
         if (reader == null) {
-            if (overlay != null && !auto) {
+            if (overlay != null) {
                 overlay.showMessage("屏幕捕获未就绪");
             }
             return;
         }
-        if (overlay != null && !auto) {
+        if (overlay != null) {
             overlay.showBubble("识别中…");
         }
         Bitmap bmp = grabOnce(reader);
         if (bmp == null) {
-            if (overlay != null && !auto) {
+            if (overlay != null) {
                 overlay.showMessage("截图失败，请重试");
-            }
-            if (auto) {
-                autoIdleBubble();
             }
             return;
         }
@@ -439,9 +359,7 @@ public class CaptureService extends Service {
         }
         Advisor.publishReading(reading);
 
-        // Step 1: the board area must hold a plausible position before anything else happens.
-        // In auto mode a bad frame (no board, mid-animation, wrong orientation) is skipped
-        // silently; dumping it every 1.5 seconds would fill the folder.
+        // The board area must hold a plausible position before anything else happens.
         List<String> problems = validate(reading);
         if (!problems.isEmpty()) {
             Log.w(TAG, "recognition problems: " + problems);
@@ -452,10 +370,6 @@ public class CaptureService extends Service {
             Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
                     + " conf=" + reading.confidence + " flipped=" + reading.flipped
                     + " geo=" + reading.geometry);
-            if (auto) {
-                autoIdleBubble();
-                return;
-            }
             dumpFrame(bmp);
             // Say which check failed rather than a bare "可能有误": the message is the only
             // clue the user has about whether to recalibrate, re-shoot or check the board.
@@ -465,103 +379,32 @@ public class CaptureService extends Service {
             return;
         }
 
-        // Step 2: the player is the side at the bottom of the screen, and auto-advice only
-        // answers on their own turn. Whose turn it is comes from the change since the previous
-        // frame: the side that just moved is the side that is not to move. Without this the
-        // loop kept re-answering for the player while the opponent was the one moving, so the
-        // caption showed the same move over and over.
-        if (auto) {
-            boolean userRed = reading.redSideToMove;
-            if (nextAutoSide(placementOf(reading.toFen()), userRed)
-                    != (userRed ? Piece.RED : Piece.BLACK)) {
-                autoIdleBubble();
-                return;
-            }
-        }
-
         String fen = reading.toFen();
-        if (auto && fen.equals(lastAutoFen)) {
-            autoIdleBubble();
-            return;
-        }
-
         PikafishEngine eng = engine;
         if (eng == null) {
-            if (overlay != null && !auto) {
+            if (overlay != null) {
                 overlay.showMessage("引擎未就绪");
-            }
-            if (auto) {
-                autoIdleBubble();
             }
             return;
         }
 
         if (overlay != null) {
-            overlay.showBubble(auto ? "自动计算中…" : "思考中…");
+            overlay.showBubble("思考中…");
         }
-        Analysis analysis = eng.analyse(fen, PikafishEngine.THINK_TIME_MS);
+        Analysis analysis = eng.analyse(fen, PikafishEngine.THINK_TIME_MS, 24, MULTI_PV);
         Advisor.publishAnalysis(analysis);
         MoveAdvice best = analysis.best;
         if (best == null) {
-            if (overlay != null && !auto) {
+            if (overlay != null) {
                 overlay.showMessage("引擎没有给出走法（可能已经绝杀或仅剩将死）");
             }
-            if (auto) {
-                autoIdleBubble();
-            }
             return;
-        }
-        if (auto) {
-            // Remember it so the next tick on this same position does not search again.
-            lastAutoFen = fen;
         }
         Log.i(TAG, "advice " + best.chinese + " score=" + best.scoreText() + " depth=" + analysis.depth);
         if (overlay != null) {
             // The move itself becomes the caption; showAdvice leaves it up.
             overlay.showAdvice(analysis);
         }
-    }
-
-    /** Put the button caption back to its idle text after a transient state. */
-    private void autoIdleBubble() {
-        if (overlay != null) {
-            // Keeps the last recommended move on screen rather than a generic caption.
-            overlay.showAutoIdle();
-        }
-    }
-
-    /**
-     * The side to move on the frame whose placement is {@code placement}. That is the opposite
-     * of whichever side {@link BoardValidator#sideThatMoved} pins the change on. When the change
-     * cannot be pinned to one move (an unchanged board, a misread, or several plies at once) the
-     * previous answer is kept, so a bad frame neither invents a turn nor flips the caption.
-     */
-    private int nextAutoSide(String placement, boolean userRed) {
-        int toMove;
-        if (lastAutoPlacement == null) {
-            // Nothing to compare against yet: trust the orientation for this one frame.
-            toMove = userRed ? Piece.RED : Piece.BLACK;
-        } else {
-            int mover = BoardValidator.sideThatMoved(lastAutoPlacement, placement);
-            if (mover == Piece.RED) {
-                toMove = Piece.BLACK;
-            } else if (mover == Piece.BLACK) {
-                toMove = Piece.RED;
-            } else if (lastAutoToMove != UNKNOWN_SIDE) {
-                toMove = lastAutoToMove;
-            } else {
-                toMove = userRed ? Piece.RED : Piece.BLACK;
-            }
-        }
-        lastAutoPlacement = placement;
-        lastAutoToMove = toMove;
-        return toMove;
-    }
-
-    /** First FEN field: the piece rows, with no side or move counters. */
-    private static String placementOf(String fen) {
-        int space = fen.indexOf(' ');
-        return space < 0 ? fen : fen.substring(0, space);
     }
 
     /** Sanity checks on a recognised board. */
@@ -639,18 +482,6 @@ public class CaptureService extends Service {
     }
 
     public void teardown() {
-        running = false;
-        autoWasEnabled = false;
-        lastAutoFen = null;
-        lastAutoPlacement = null;
-        lastAutoToMove = UNKNOWN_SIDE;
-        if (handler != null) {
-            handler.removeCallbacks(autoTick);
-        }
-        // The capture is gone, so the toggle on the home screen must not claim auto-advice is on.
-        if (Advisor.getSettings() != null) {
-            Advisor.getSettings().setAutoAnalyse(false);
-        }
         try {
             if (virtualDisplay != null) {
                 virtualDisplay.release();
