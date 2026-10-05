@@ -62,7 +62,6 @@ public class ShotActivity extends AppCompatActivity {
     private Bitmap source;
     private BoardReading reading;
     private Analysis analysis;
-    private List<String> lastTranscript;
     private BoardRecogniser recogniser;
     private PikafishEngine engine;
     private volatile boolean busy = false;
@@ -198,29 +197,11 @@ public class ShotActivity extends AppCompatActivity {
         Button pickButton = new Button(this);
         pickButton.setText("换一张");
         row.addView(pickButton, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button wrongButton = new Button(this);
-        wrongButton.setText("记错");
-        row.addView(wrongButton, new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(row);
 
         setContentView(root);
 
         pickButton.setOnClickListener(v -> pickLauncher.launch("image/*"));
-        wrongButton.setOnClickListener(v -> reportWrong());
-    }
-
-    /** Save the recommendation that is currently on screen, because the player says it is wrong. */
-    private void reportWrong() {
-        if (analysis == null) {
-            toast("还没有可记的结果");
-            return;
-        }
-        String move = analysis.best != null
-                ? analysis.best.chinese + " " + analysis.best.uci
-                : "(no move)";
-        java.io.File saved = Diagnostics.report(this, "shot-wrong",
-                "user-reported wrong move: " + move, reading, analysis, lastTranscript, source);
-        toast(saved != null ? "已记录：" + saved.getName() : "记录失败");
     }
 
     private final ActivityResultLauncher<String> pickLauncher = registerForActivityResult(
@@ -296,9 +277,12 @@ public class ShotActivity extends AppCompatActivity {
                 }
                 Analysis result = eng.analyse(read.toFen(), PikafishEngine.THINK_TIME_MS);
                 analysis = result;
-                lastTranscript = new ArrayList<>(eng.lastExchange());
                 Advisor.publishReading(read);
                 Advisor.publishAnalysis(result);
+                // Archive the recommendation automatically; the record list on the main screen is
+                // where it is reviewed, so there is no manual save button.
+                Diagnostics.record(this, "shot", "auto", read, result,
+                        new ArrayList<>(eng.lastExchange()), bmp);
                 show(read, result, null, System.currentTimeMillis() - t0);
             } catch (Throwable t) {
                 // Recognition and the engine both run off the UI thread, and a failure there

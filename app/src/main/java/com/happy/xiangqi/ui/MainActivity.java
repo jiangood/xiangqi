@@ -61,6 +61,8 @@ public class MainActivity extends AppCompatActivity {
                 });
 
         b.buttonPickShot.setOnClickListener(v -> pickShotLauncher.launch("image/*"));
+        b.buttonRecords.setOnClickListener(v ->
+                startActivity(new Intent(this, RecordsActivity.class)));
         b.buttonStart.setOnClickListener(v -> requestProjection());
         b.buttonStop.setOnClickListener(v -> {
             CaptureService.stop(this);

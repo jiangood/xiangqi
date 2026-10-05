@@ -39,6 +39,12 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.XiangqiAdvisor" />
 
+        <activity
+            android:name=".ui.RecordsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.XiangqiAdvisor" />
+
         <!-- Accepts a screenshot shared from the game, or picked from the gallery. -->
         <activity
             android:name=".ui.ShotActivity"

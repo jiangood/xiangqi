@@ -36,10 +36,8 @@ import com.happy.xiangqi.ui.MainActivity;
 import com.happy.xiangqi.vision.AndroidTemplateSource;
 import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRecogniser;
-import com.happy.xiangqi.vision.BoardRenderer;
 import com.happy.xiangqi.vision.BoardValidator;
 import com.happy.xiangqi.vision.Recognition;
-import com.happy.xiangqi.vision.CellReading;
 
 import org.opencv.core.Mat;
 
@@ -86,16 +84,6 @@ public class CaptureService extends Service {
     private volatile boolean busy = false;
     private Handler handler;
 
-    /**
-     * The last recommendation, held so the 记错 button can save exactly what was shown: the board
-     * that was read, the engine's answer and raw output, and the frame it was read from. Only the
-     * frame costs anything to keep (~a screen's worth of pixels), and it is recycled when replaced.
-     */
-    private volatile BoardReading lastReading;
-    private volatile Analysis lastAnalysis;
-    private volatile List<String> lastTranscript;
-    private Bitmap lastFrame;
-
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -108,8 +96,7 @@ public class CaptureService extends Service {
         thread.start();
         handler = new Handler(thread.getLooper());
         startForegroundNotification();
-        overlay = new OverlayController(this, this::onCaptureRequested, this::onRecogniseRequested,
-                this::onWrongRequested);
+        overlay = new OverlayController(this, this::onCaptureRequested);
     }
 
     @Override
@@ -246,34 +233,6 @@ public class CaptureService extends Service {
         }
     }
 
-    /**
-     * Called by the floating 记错 button. Saves the last recommendation the player says was wrong,
-     * with the frame it was read from, so it can be pulled over adb. Nothing is written until this
-     * is tapped.
-     */
-    public void onWrongRequested() {
-        executor.execute(() -> {
-            BoardReading reading = lastReading;
-            Analysis analysis = lastAnalysis;
-            if (reading == null && analysis == null) {
-                if (overlay != null) {
-                    overlay.showMessage("还没有可记的结果，先点「支招」");
-                }
-                return;
-            }
-            StringBuilder reason = new StringBuilder("user-reported wrong move");
-            if (analysis != null && analysis.best != null) {
-                reason.append(": ").append(analysis.best.chinese)
-                        .append(' ').append(analysis.best.uci);
-            }
-            java.io.File saved = Diagnostics.report(this, "overlay-wrong", reason.toString(),
-                    reading, analysis, lastTranscript, lastFrame);
-            if (overlay != null) {
-                overlay.showMessage(saved != null ? "已记录：" + saved.getName() : "记录失败");
-            }
-        });
-    }
-
     // --------------------------------------------------------------- pipeline
     /** Called by the floating button. */
     public void onCaptureRequested() {
@@ -294,114 +253,6 @@ public class CaptureService extends Service {
                 busy = false;
             }
         });
-    }
-
-    /**
-     * Called by the floating 识图 button. Runs the same capture + recognition as the advice
-     * pipeline but stops before the engine, then reports the raw reading and every validation
-     * problem. This is a debugging path: it makes the recognition result visible on the device
-     * instead of only in logcat.
-     */
-    public void onRecogniseRequested() {
-        if (busy) {
-            return;
-        }
-        busy = true;
-        executor.execute(() -> {
-            try {
-                recogniseOnly();
-            } catch (Throwable t) {
-                Log.e(TAG, "recognition failed", t);
-                if (overlay != null) {
-                    overlay.showDetail(
-                            t.getClass().getSimpleName() + ": " + t.getMessage(),
-                            0xFFFF6B6B);
-                }
-            } finally {
-                busy = false;
-            }
-        });
-    }
-
-    /** Screenshot -> recognise only. Report the reading, or the failure details. */
-    private void recogniseOnly() {
-        ImageReader reader = imageReader;
-        if (reader == null) {
-            if (overlay != null) {
-                overlay.showMessage("屏幕捕获未就绪");
-            }
-            return;
-        }
-        if (overlay != null) {
-            overlay.showBubble("识图中…");
-        }
-        Bitmap bmp = grabOnce(reader);
-        if (bmp == null) {
-            if (overlay != null) {
-                overlay.showMessage("截图失败，请重试");
-            }
-            return;
-        }
-
-        BoardReading reading;
-        Mat mat = BmpMat.toMat(bmp);
-        try {
-            reading = Recognition.readForPlayer(
-                    recogniser(), mat, Advisor.getSettings().geometry());
-        } finally {
-            mat.release();
-        }
-        Advisor.publishReading(reading);
-
-        StringBuilder body = new StringBuilder();
-        body.append(boardText(reading));
-
-        List<String> problems = validate(reading);
-        if (!problems.isEmpty()) {
-            Log.w(TAG, "recognition problems: " + problems);
-            Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
-                    + " conf=" + reading.confidence + " flipped=" + reading.flipped
-                    + " geo=" + reading.geometry);
-            body.append("\n问题:");
-            for (String p : problems) {
-                body.append("\n· ").append(p);
-            }
-            if (overlay != null) {
-                overlay.showDetail(body.toString(), 0xFFFF6B6B);
-                overlay.showBubble("识图失败");
-            }
-            return;
-        }
-
-        Log.i(TAG, "recognised " + reading.getPieceCount() + " pieces, conf=" + reading.confidence);
-        if (overlay != null) {
-            overlay.showDetail(body.toString(), 0xFF6BCB77);
-            overlay.showBubble("识图成功");
-        }
-    }
-
-    /**
-     * The recognised board as a 9x10 text grid, top row first (rank 0 = top of the screenshot),
-     * with each piece written as its game glyph and empty intersections as the full-width
-     * {@code ．} (U+FF0E). Every cell is therefore a two-column glyph, so the columns stay
-     * aligned; a narrow ASCII dot would pull the grid out of line. Rank order matches the
-     * screen, so the grid can be checked against the capture at a glance.
-     */
-    private String boardText(BoardReading reading) {
-        StringBuilder sb = new StringBuilder();
-        for (int rank = 0; rank < 10; rank++) {
-            if (rank > 0) {
-                sb.append('\n');
-            }
-            for (int file = 0; file < 9; file++) {
-                if (file > 0) {
-                    sb.append(' ');
-                }
-                CellReading cell = reading.pieceAt(file, rank);
-                sb.append(cell == null || cell.code == null ? "．" : BoardRenderer.glyph(cell.code));
-            }
-        }
-        return sb.toString();
     }
 
     /**
@@ -443,13 +294,14 @@ public class CaptureService extends Service {
         List<String> problems = validate(reading);
         if (!problems.isEmpty()) {
             Log.w(TAG, "recognition problems: " + problems);
-            // Recognition can come back wrong on a frame that was caught mid-animation, or
-            // handed over with red and blue swapped: red pieces then read as missing, and the
-            // first problem reported is 未找到红帅. Keep the exact frame and what was read,
-            // so the next occurrence can be diagnosed instead of guessed at.
+            // A tap that reads a board but fails validation is still archived: every 支招 is
+            // recorded, so a bad reading can be reviewed too.
             Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
                     + " conf=" + reading.confidence + " flipped=" + reading.flipped
                     + " geo=" + reading.geometry);
+            Diagnostics.record(this, "overlay", "识别有误：" + problems.get(0),
+                    reading, null, null, bmp);
+            bmp.recycle();
             // Say which check failed rather than a bare "可能有误": the message is the only
             // clue the user has about whether to recalibrate, re-shoot or check the board.
             if (overlay != null) {
@@ -461,6 +313,8 @@ public class CaptureService extends Service {
         String fen = reading.toFen();
         PikafishEngine eng = engine;
         if (eng == null) {
+            Diagnostics.record(this, "overlay", "引擎未就绪", reading, null, null, bmp);
+            bmp.recycle();
             if (overlay != null) {
                 overlay.showMessage("引擎未就绪");
             }
@@ -472,10 +326,16 @@ public class CaptureService extends Service {
         }
         Analysis analysis = analyseWithRestart(eng, fen);
         if (analysis == null) {
+            Diagnostics.record(this, "overlay", "引擎异常", reading, null, null, bmp);
+            bmp.recycle();
             return;
         }
-        // Keep this result until the next one, so 记错 can save exactly what was shown.
-        remember(reading, analysis, engine, bmp);
+        // Record every completed recommendation so it can be reviewed from the main screen, then
+        // free the frame: nothing needs to be held after the record is written.
+        PikafishEngine done = engine;
+        List<String> transcript = done != null ? new ArrayList<>(done.lastExchange()) : null;
+        Diagnostics.record(this, "overlay", "auto", reading, analysis, transcript, bmp);
+        bmp.recycle();
         Advisor.publishAnalysis(analysis);
         MoveAdvice best = analysis.best;
         if (best == null) {
@@ -492,22 +352,6 @@ public class CaptureService extends Service {
         if (overlay != null) {
             // The move itself becomes the caption; showAdvice leaves it up.
             overlay.showAdvice(analysis);
-        }
-    }
-
-    /**
-     * Hold the last result for the 记错 button. {@code frame} is the exact capture the board was
-     * recognised from; the previous frame, if any, is recycled.
-     */
-    private synchronized void remember(BoardReading reading, Analysis analysis,
-                                       PikafishEngine eng, Bitmap frame) {
-        Bitmap old = lastFrame;
-        lastReading = reading;
-        lastAnalysis = analysis;
-        lastTranscript = eng != null ? new ArrayList<>(eng.lastExchange()) : null;
-        lastFrame = frame;
-        if (old != null && old != frame) {
-            old.recycle();
         }
     }
 
@@ -594,14 +438,6 @@ public class CaptureService extends Service {
         } catch (Exception ignored) {
         }
         engine = null;
-        Bitmap frame = lastFrame;
-        lastFrame = null;
-        if (frame != null) {
-            frame.recycle();
-        }
-        lastReading = null;
-        lastAnalysis = null;
-        lastTranscript = null;
     }
 
     @Override

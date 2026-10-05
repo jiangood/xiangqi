@@ -71,6 +71,21 @@
             android:text="选择图片" />
 
         <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="记录"
+            android:textColor="#9E9E9E"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/buttonRecords"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="查看记录" />
+
+        <TextView
             android:id="@+id/textStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

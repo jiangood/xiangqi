@@ -10,7 +10,9 @@ import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRenderer;
 import com.happy.xiangqi.vision.CellReading;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
@@ -19,38 +21,38 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * A manually triggered "this recommendation was wrong" report.
- *
- * <p>Nothing is written automatically: the player taps 记错 on a card whose move turned out to be
- * wrong, and this saves the exact evidence for that recommendation. Everything lands under
+ * The record store: every completed recommendation is written here automatically, so a position
+ * and the advice it produced can be looked back at from the main screen. Everything lands under
  * {@code <external files>/diagnostics/} — on a real device
- * {@code /sdcard/Android/data/com.happy.xiangqi/files/diagnostics/} — so a session is one pull:
+ * {@code /sdcard/Android/data/com.happy.xiangqi/files/diagnostics/} — so a session is still one
+ * pull:
  *
  * <pre>adb pull /sdcard/Android/data/com.happy.xiangqi/files/diagnostics</pre>
  *
- * <p>Each report is a pair:
+ * <p>Each record is a pair:
  * <ul>
- *   <li>{@code diag_<timestamp>.txt} — when, which entry point, why it was reported, the recognised
- *       board (FEN, text grid, geometry, confidence), the recommended move and score, and the raw
- *       UCI exchange from that search;</li>
+ *   <li>{@code diag_<timestamp>.txt} — when, which entry point, the recognised board (FEN, text
+ *       grid, geometry, confidence), the recommended move and score, and the raw UCI exchange from
+ *       that search;</li>
  *   <li>{@code diag_<timestamp>.png} — the frame that was read, so the board can be checked against
  *       what the app saw.</li>
  * </ul>
  *
- * <p>Reports are pruned to the most recent few so the folder cannot grow without bound.
+ * <p>Records are pruned to the most recent few so the folder cannot grow without bound.
  */
 public final class Diagnostics {
 
     private static final String TAG = "Diagnostics";
     public static final String DIR = "diagnostics";
     private static final String BUNDLE_PREFIX = "diag_";
-    /** Distinct reports to keep; each is two files. */
+    /** Distinct records to keep; each is two files. */
     private static final int KEEP_BUNDLES = 40;
 
     private static final Object LOCK = new Object();
@@ -77,11 +79,11 @@ public final class Diagnostics {
     }
 
     /**
-     * Save a wrong-recommendation report: the frame, the board that was read, the move the engine
-     * gave, and its raw output. Safe to call with any argument null. Returns the report file, or
+     * Save one completed recommendation: the frame, the board that was read, the move the engine
+     * gave, and its raw output. Safe to call with any argument null. Returns the record file, or
      * null if it could not be written.
      */
-    public static File report(Context context, String where, String reason,
+    public static File record(Context context, String where, String reason,
                               BoardReading reading, Analysis analysis,
                               List<String> transcript, Bitmap frame) {
         synchronized (LOCK) {
@@ -131,11 +133,144 @@ public final class Diagnostics {
                 }
             }
 
-            Log.w(TAG, "report [" + where + "] " + reason
+            Log.w(TAG, "record [" + where + "] " + reason
                     + (wroteText ? " -> " + txt.getAbsolutePath() : " (text write failed)")
                     + (frameName != null ? " + " + frameName : ""));
             prune(folder);
             return wroteText ? txt : null;
+        }
+    }
+
+    /** One recorded recommendation, parsed from its text file. */
+    public static final class Record {
+        /** The {@code diag_*.txt} file. */
+        public final File text;
+        /** The companion {@code diag_*.png} frame; may not exist. */
+        public final File image;
+        /** Human-readable capture time, or "(unknown)". */
+        public final String time;
+        /** Entry point that produced the record: {@code overlay} or {@code shot}. */
+        public final String where;
+        /** Recommended move and score, or a placeholder when there was none. */
+        public final String move;
+        /** FEN of the recognised position, or null. */
+        public final String fen;
+        /** The whole report, for the detail view. */
+        public final String body;
+
+        Record(File text, File image, String time, String where,
+               String move, String fen, String body) {
+            this.text = text;
+            this.image = image;
+            this.time = time;
+            this.where = where;
+            this.move = move;
+            this.fen = fen;
+            this.body = body;
+        }
+    }
+
+    /** Every record, newest first. */
+    public static List<Record> records(Context context) {
+        synchronized (LOCK) {
+            File folder = dir(context);
+            File[] files = folder.listFiles((d, name) ->
+                    name.startsWith(BUNDLE_PREFIX) && name.endsWith(".txt"));
+            if (files == null) {
+                return Collections.emptyList();
+            }
+            List<File> sorted = new ArrayList<>(Arrays.asList(files));
+            // Timestamped names sort chronologically; newest first for the list.
+            sorted.sort(Comparator.comparing(File::getName).reversed());
+            List<Record> out = new ArrayList<>(sorted.size());
+            for (File f : sorted) {
+                out.add(parse(folder, f));
+            }
+            return out;
+        }
+    }
+
+    private static Record parse(File folder, File text) {
+        String body = readText(text);
+        String time = field(body, "time:");
+        String where = field(body, "where:");
+        String fen = field(body, "fen:");
+        String move;
+        String best = field(body, "best:");
+        if (best == null) {
+            move = "（没有走法）";
+        } else if (best.startsWith("(none)")) {
+            move = "无可走之着";
+        } else {
+            // "best: <uci> <chinese> <score>"
+            String[] parts = best.split("\\s+");
+            move = parts.length >= 3 ? parts[1] + "  " + parts[2] : best;
+        }
+        String base = text.getName().substring(0, text.getName().length() - 4);
+        File image = new File(folder, base + ".png");
+        return new Record(text, image, time, where, move, fen, body);
+    }
+
+    /** The value of a {@code key: value} line, or null. */
+    private static String field(String body, String key) {
+        int at = body.indexOf(key);
+        if (at < 0) {
+            return null;
+        }
+        int start = at + key.length();
+        while (start < body.length() && body.charAt(start) == ' ') {
+            start++;
+        }
+        int end = body.indexOf('\n', start);
+        if (end < 0) {
+            end = body.length();
+        }
+        return body.substring(start, end).trim();
+    }
+
+    /** Read a report file as UTF-8 text; empty string on failure. */
+    public static String readText(File file) {
+        try (FileInputStream in = new FileInputStream(file)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            Log.w(TAG, "cannot read " + file, e);
+            return "";
+        }
+    }
+
+    /** Delete one record and its frame. */
+    public static void delete(Record record) {
+        synchronized (LOCK) {
+            if (record == null) {
+                return;
+            }
+            //noinspection ResultOfMethodCallIgnored
+            record.text.delete();
+            if (record.image != null) {
+                //noinspection ResultOfMethodCallIgnored
+                record.image.delete();
+            }
+        }
+    }
+
+    /** Delete every record. */
+    public static void clear(Context context) {
+        synchronized (LOCK) {
+            File folder = dir(context);
+            File[] files = folder.listFiles((d, name) -> name.startsWith(BUNDLE_PREFIX));
+            if (files == null) {
+                return;
+            }
+            for (File f : files) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
         }
     }
 
@@ -175,14 +310,14 @@ public final class Diagnostics {
         }
     }
 
-    /** Keep only the newest {@link #KEEP_BUNDLES} reports (each is a .txt and a .png). */
+    /** Keep only the newest {@link #KEEP_BUNDLES} records (each is a .txt and a .png). */
     private static void prune(File folder) {
         File[] files = folder.listFiles((d, name) -> name.startsWith(BUNDLE_PREFIX));
         if (files == null) {
             return;
         }
         List<File> sorted = new ArrayList<>(Arrays.asList(files));
-        // Timestamped names sort chronologically; delete the oldest whole reports.
+        // Timestamped names sort chronologically; delete the oldest whole records.
         sorted.sort(Comparator.comparing(File::getName));
         int keepFiles = KEEP_BUNDLES * 2;
         for (int i = 0; i < sorted.size() - keepFiles; i++) {
