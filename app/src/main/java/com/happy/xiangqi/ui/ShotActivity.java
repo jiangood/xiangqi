@@ -305,12 +305,13 @@ public class ShotActivity extends AppCompatActivity {
     private void show(BoardReading read, Analysis analysis, String problems, long ms) {
         reading = read;
         MoveAdvice best = analysis != null ? analysis.best : null;
-        int move = best != null ? best.move : -1;
         Bitmap src = source;
         Bitmap annotated = null;
         try {
+            // Only the recognition overlay is drawn: the recommended move is reported as text,
+            // so the board stays readable instead of being covered by start/target marks.
             if (src != null) {
-                annotated = BoardRenderer.annotate(src, read, move);
+                annotated = BoardRenderer.annotate(src, read);
             }
         } catch (Exception ignored) {
         }
