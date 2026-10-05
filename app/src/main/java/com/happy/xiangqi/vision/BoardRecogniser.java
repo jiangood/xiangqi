@@ -44,6 +44,10 @@ import java.util.concurrent.Future;
  *    against.
  * 6. Confident matches least-squares refit the lattice — a full affine model, so a slightly
  *    rotated capture is absorbed too — and then the board is re-read.
+ * 7. A cell the narrow post-refit search accepts only through the score slack is re-probed on
+ *    the wide grid: a character that is not centred in its sprite (or a residual rotation the
+ *    lattice could not absorb) can put the true peak several pixels off, far enough for a
+ *    same-colour rival glyph to win at the narrow grid's sampling.
  *
  * <p>This class deliberately depends on nothing but OpenCV, so the exact code that ships in
  * the app can also be executed on a plain JVM (see {@code app/src/test/java/verify}).
@@ -658,11 +662,14 @@ public class BoardRecogniser {
         double offsetScaleX = winW / (double) CANON;
         double offsetScaleY = winH / (double) CANON;
 
+        // Only the post-refit pass is narrow enough to need the wide fallback; the coarse,
+        // bootstrap and picked-up searches already probe a wide grid.
+        boolean widenUncertain = !coarse && offsetsOverride == null;
         if (POOL == null) {
             Scratch sc = SCRATCH.get();
             for (int rank = 0; rank < 10; rank++) {
                 readRank(src, lat, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
-                        rank, cells, sc);
+                        rank, cells, sc, widenUncertain);
             }
         } else {
             // The ranks are independent, so hand them out and put the results back by index.
@@ -671,7 +678,7 @@ public class BoardRecogniser {
                 final int r = rank;
                 tasks.add(() -> {
                     readRank(src, lat, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
-                            r, cells, SCRATCH.get());
+                            r, cells, SCRATCH.get(), widenUncertain);
                     return null;
                 });
             }
@@ -694,9 +701,7 @@ public class BoardRecogniser {
     /** Read one rank (9 intersections) into {@code cells[rank * 9 + file]}. */
     private void readRank(Mat src, Lattice lat, List<Tpl> set, double[] offsets,
                           int winW, int winH, double offsetScaleX, double offsetScaleY,
-                          int rank, CellReading[] cells, Scratch sc) {
-        Mat win = sc.window;
-        Mat small = sc.shrunk;
+                          int rank, CellReading[] cells, Scratch sc, boolean widenUncertain) {
         // An advisor is physically impossible in the middle four ranks, whichever way up the
         // board is; see classify(). Excluding the advisor templates there stops a rook from being
         // read as one. The rank is fixed for the whole call, so the flag is too.
@@ -713,64 +718,105 @@ public class BoardRecogniser {
                 continue;
             }
 
-            float bestScore = -2f;
-            float bestMargin = 0f;
-            String bestCode = null;
-            double bestDx = 0.0;
-            double bestDy = 0.0;
-            for (double dy : offsets) {
-                for (double dx : offsets) {
-                    int sx = (int) (x0 + dx * offsetScaleX);
-                    int sy = (int) (y0 + dy * offsetScaleY);
-                    if (!copyWindow(src, sx, sy, winW, winH, win)) {
-                        continue;
-                    }
-                    Imgproc.resize(win, small, new Size(CANON, CANON));
-                    readPixels(small, sc);
-                    // Best template, plus the best template of a *different* piece type: the
-                    // gap between the two is what says whether the class is settled.
-                    Match m = classify(set, sc, allowShi);
-                    if (file == 4 && rank == 8 && System.getenv("XIANGQI_DEBUG_CELL") != null) {
-                        System.out.println(String.format(
-                                "    cell 4/8 off(%.0f,%.0f) win=%s %.3f margin %.3f (win=%dx%d at %d,%d)",
-                                dx, dy, m.code, m.score, m.margin, winW, winH, sx, sy));
-                        if (dx == 2.0 && dy == 0.0) {
-                            int n = DEBUG_N.incrementAndGet();
-                            org.opencv.imgcodecs.Imgcodecs.imwrite(
-                                    "app/src/test/resources/val/_dbg_win_" + n + ".png", win);
-                            org.opencv.imgcodecs.Imgcodecs.imwrite(
-                                    "app/src/test/resources/val/_dbg_small_" + n + ".png", small);
-                        }
-                    }
-                    if (m.score > bestScore) {
-                        bestScore = m.score;
-                        bestCode = m.code;
-                        bestDx = dx * offsetScaleX;
-                        bestDy = dy * offsetScaleY;
-                        bestMargin = m.margin;
-                    }
+            OffsetHit hit = searchOffsets(src, x0, y0, winW, winH, offsetScaleX, offsetScaleY,
+                    offsets, set, allowShi, file, rank, sc);
+            // The narrow post-refit grid can step over the true peak of a same-colour rival
+            // glyph. A character that is not centred in its sprite, or a residual rotation the
+            // lattice could not absorb, puts the winner a few pixels from the refitted point;
+            // probing only +/-2 px then samples a rival's slope and settles on the wrong piece
+            // even though the right one dominates a pixel or two away. When the narrow search
+            // lands in the slack band -- accepted only because SCORE_SLACK covers it -- re-probe
+            // the wide grid and keep the better alignment. This is restricted to the slack band,
+            // so an empty square (which tops out well below it) can never be promoted to a
+            // piece; widening can change which glyph and offset win, never whether there is one.
+            if (widenUncertain
+                    && hit.code != null
+                    && hit.score >= presenceThreshold - SCORE_SLACK
+                    && hit.score < presenceThreshold) {
+                OffsetHit wide = searchOffsets(src, x0, y0, winW, winH, offsetScaleX,
+                        offsetScaleY, COARSE_OFFSETS, set, allowShi, file, rank, sc);
+                if (wide.score > hit.score) {
+                    hit = wide;
                 }
             }
 
             // A score just below the bar is still a piece when the classification is
             // settled: see SCORE_SLACK. Bare board tops out around 0.54, so the slack never
             // reaches background; it only keeps a real piece the search sampled off its peak.
-            boolean occupied = bestCode != null
-                    && (bestScore >= presenceThreshold
-                        || (bestScore >= presenceThreshold - SCORE_SLACK
-                            && bestMargin >= marginThreshold));
+            boolean occupied = hit.code != null
+                    && (hit.score >= presenceThreshold
+                        || (hit.score >= presenceThreshold - SCORE_SLACK
+                            && hit.margin >= marginThreshold));
             cells[rank * 9 + file] = new CellReading(
                     file,
                     rank,
-                    occupied ? bestCode : null,
-                    occupied ? bestScore : -bestScore,
-                    occupied ? bestMargin : 0f,
-                    occupied ? (float) (cx + bestDx) : (float) cx,
-                    occupied ? (float) (cy + bestDy) : (float) cy,
-                    occupied ? (float) bestDx : 0f,
-                    occupied ? (float) bestDy : 0f
+                    occupied ? hit.code : null,
+                    occupied ? hit.score : -hit.score,
+                    occupied ? hit.margin : 0f,
+                    occupied ? (float) (cx + hit.dx) : (float) cx,
+                    occupied ? (float) (cy + hit.dy) : (float) cy,
+                    occupied ? (float) hit.dx : 0f,
+                    occupied ? (float) hit.dy : 0f
             );
         }
+    }
+
+    /**
+     * Probe every {@code (dx, dy)} in {@code offsets}, re-cropping and re-scoring on each, and
+     * return the single best alignment. The winner is the highest-scoring (offset, template)
+     * pair, not a per-template maximum: the reported centre and the classification both come
+     * from one real alignment, so they cannot disagree.
+     */
+    private OffsetHit searchOffsets(Mat src, int x0, int y0, int winW, int winH,
+                                    double offsetScaleX, double offsetScaleY, double[] offsets,
+                                    List<Tpl> set, boolean allowShi, int file, int rank,
+                                    Scratch sc) {
+        Mat win = sc.window;
+        Mat small = sc.shrunk;
+        OffsetHit best = new OffsetHit();
+        for (double dy : offsets) {
+            for (double dx : offsets) {
+                int sx = (int) (x0 + dx * offsetScaleX);
+                int sy = (int) (y0 + dy * offsetScaleY);
+                if (!copyWindow(src, sx, sy, winW, winH, win)) {
+                    continue;
+                }
+                Imgproc.resize(win, small, new Size(CANON, CANON));
+                readPixels(small, sc);
+                // Best template, plus the best template of a *different* piece type: the
+                // gap between the two is what says whether the class is settled.
+                Match m = classify(set, sc, allowShi);
+                if (file == 4 && rank == 8 && System.getenv("XIANGQI_DEBUG_CELL") != null) {
+                    System.out.println(String.format(
+                            "    cell 4/8 off(%.0f,%.0f) win=%s %.3f margin %.3f (win=%dx%d at %d,%d)",
+                            dx, dy, m.code, m.score, m.margin, winW, winH, sx, sy));
+                    if (dx == 2.0 && dy == 0.0) {
+                        int n = DEBUG_N.incrementAndGet();
+                        org.opencv.imgcodecs.Imgcodecs.imwrite(
+                                "app/src/test/resources/val/_dbg_win_" + n + ".png", win);
+                        org.opencv.imgcodecs.Imgcodecs.imwrite(
+                                "app/src/test/resources/val/_dbg_small_" + n + ".png", small);
+                    }
+                }
+                if (m.score > best.score) {
+                    best.score = m.score;
+                    best.code = m.code;
+                    best.dx = dx * offsetScaleX;
+                    best.dy = dy * offsetScaleY;
+                    best.margin = m.margin;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** The best alignment found by {@link #searchOffsets}. */
+    private static final class OffsetHit {
+        String code;
+        float score = -2f;
+        float margin = 0f;
+        double dx = 0.0;
+        double dy = 0.0;
     }
 
     /** Run the tasks on the pool, blocking until every one is done and rethrowing a failure. */

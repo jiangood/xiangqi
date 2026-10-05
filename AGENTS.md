@@ -74,6 +74,12 @@ Run from the repo root with the Gradle wrapper.
   (0.05) below the bar **and** wins by `marginThreshold`. Bare board tops out near 0.54 and a real
   piece near 0.75, so the slack cannot reach background; it recovers a piece the coarse offset grid
   sampled just off its peak (`level6.png`'s black 将 scored 0.598).
+- A cell the *narrow* post-refit search accepts only through that slack is re-probed on the wide
+  `COARSE_OFFSETS` grid and keeps the higher-scoring alignment. A character not centred in its
+  sprite can peak ~5 px off the refitted point, which the ±2 px fine grid steps over; a rival
+  same-colour glyph then wins by a hair (`sandbox_endgame_110.png`'s red 俥, in its own palace,
+  read as 仕 at 0.619/0.150 while the rook peaked at 0.85 a few px away). Restricted to the slack
+  band, so an empty square is never promoted to a piece.
 - Desktop OpenCV decodes **BGR**; Android's `Utils.bitmapToMat` on an ARGB_8888 bitmap yields
   **RGBA**. The masked inner product is not channel-invariant. `ChannelOrderTest` feeds the Android
   order and requires identical readings — don't assume the channel sum saves you.
