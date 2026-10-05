@@ -732,7 +732,7 @@ public class BoardRecogniser {
             if (widenUncertain
                     && hit.code != null
                     && hit.score >= presenceThreshold - SCORE_SLACK
-                    && hit.score < presenceThreshold) {
+                    && hit.score < WIDE_REPROBE_SCORE) {
                 OffsetHit wide = searchOffsets(src, x0, y0, winW, winH, offsetScaleX,
                         offsetScaleY, COARSE_OFFSETS, set, allowShi, file, rank, sc);
                 if (wide.score > hit.score) {
@@ -1206,6 +1206,17 @@ public class BoardRecogniser {
      * before the lattice could be refit.
      */
     private static final float SCORE_SLACK = 0.05f;
+
+    /**
+     * Score below which the narrow post-refit search re-probes the wide grid. It starts at the
+     * slack band ({@link #presenceThreshold} - {@link #SCORE_SLACK}) and reaches up into the
+     * "present but not crisp" range: a piece the fine +/-2 px grid sampled a few pixels off its
+     * peak tops out around 0.6-0.7, so a same-colour rival at the exact grid point can still win
+     * the raw score. Widening recovers the true alignment whenever the wide grid reaches a
+     * meaningfully better hit, so a mis-centred sprite reads as its real piece. An empty square
+     * tops out near 0.54, well below this, so it is never promoted.
+     */
+    private static final float WIDE_REPROBE_SCORE = 0.80f;
 
     /**
      * How much better (smaller RMS residual) the full affine lattice must fit the anchors than
