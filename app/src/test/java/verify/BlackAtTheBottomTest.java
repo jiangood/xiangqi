@@ -34,9 +34,12 @@ import java.util.Collections;
  * red-at-top capture under {@code val/}, discovered from the reads themselves rather than a
  * hard-coded list.
  *
- * <p>Only the rank axis is reversed; the game keeps the board's left-right orientation when it puts
- * black at the bottom (the board art is unchanged between the two views), so the recogniser's file
- * order is already correct and the black-side advice is what this pins down.
+ * <p>A game that puts black at the bottom rotates the whole board 180&deg; (the file labels
+ * reverse too, from 1..9 to 9..1), so both axes reverse when the capture is turned upright: the
+ * recogniser's file order is not the engine's and {@link BoardReading#screenFile} bridges them.
+ * Reading only the ranks — treating the capture as a mirror — leaves the engine analysing the
+ * horizontally flipped position, which answers with black's file numbers reversed (車2平1 comes
+ * back as 車8平9). See {@code BoardReadingTest.aRedAtTopCaptureIsRotatedNotMirrored}.
  */
 public class BlackAtTheBottomTest {
 

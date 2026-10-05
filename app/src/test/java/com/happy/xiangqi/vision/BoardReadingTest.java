@@ -5,6 +5,9 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.happy.xiangqi.engine.Board;
+import com.happy.xiangqi.engine.Move;
+import com.happy.xiangqi.engine.Notation;
 import com.happy.xiangqi.engine.Position;
 
 import org.junit.Test;
@@ -167,6 +170,47 @@ public class BoardReadingTest {
         assertEquals(9, flipped.screenRank(0));
         assertEquals(0, flipped.screenRank(9));
         assertEquals(0, normal.screenRank(0));
+        // A flipped capture is rotated, so the files reverse too.
+        assertEquals(0, normal.screenFile(0));
+        assertEquals(8, normal.screenFile(8));
+        assertEquals(8, flipped.screenFile(0));
+        assertEquals(0, flipped.screenFile(8));
+        assertEquals(4, flipped.screenFile(4));
+    }
+
+    /**
+     * A capture taken with red at the top is the board rotated 180&deg;, not a mirror. The
+     * position handed to the engine must keep the screen's left-right handedness, or black's
+     * Chinese notation comes back with its file numbers reversed (the move shown going the
+     * wrong way).
+     */
+    @Test
+    public void aRedAtTopCaptureIsRotatedNotMirrored() {
+        // The real position in engine coordinates: black rook on the b-file, black general on
+        // e10, red general on e1, red rook on h1.
+        String canonical = "1r2k4/9/9/9/9/9/9/9/9/4K2R1";
+        // Its 180-degree image on screen: screen file = 8 - engine file, rank = 9 - engine rank.
+        List<CellReading> cells = Arrays.asList(
+                new CellReading(7, 9, "b_ju", 0.9f, 0.9f, 0f, 0f, 0f, 0f),
+                new CellReading(4, 9, "b_jiang", 0.9f, 0.9f, 0f, 0f, 0f, 0f),
+                new CellReading(4, 0, "r_jiang", 0.9f, 0.9f, 0f, 0f, 0f, 0f),
+                new CellReading(1, 0, "r_ju", 0.9f, 0.9f, 0f, 0f, 0f, 0f)
+        );
+        BoardReading reading = new BoardReading(cells, BoardGeometry.DEFAULT, true, 0.9f,
+                Collections.<CellReading>emptyList(), true);
+
+        BoardReading forBlack = BoardValidator.forPlayer(reading);
+        assertTrue("black is at the bottom, so black is to move: " + forBlack.toFen(),
+                forBlack.toFen().contains(" b "));
+        assertEquals("a vertical mirror would put the rook on the g-file",
+                canonical, forBlack.toFen().split(" ")[0]);
+
+        // The rook is on Black's own file 2, so sliding it to the a-file is 車2平1 — not the
+        // reversed 車8平9 the mirrored board produced.
+        Position pos = new Position();
+        assertTrue(pos.setFen(forBlack.toFen()));
+        int move = Move.make(Board.sq(1, 0), Board.sq(0, 0));
+        assertEquals("車2平1", Notation.toChinese(pos, move));
     }
 
     @Test

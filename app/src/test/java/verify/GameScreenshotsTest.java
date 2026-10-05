@@ -157,10 +157,15 @@ public class GameScreenshotsTest {
                     "reading it flipped must satisfy the confinement rule: " + flipped.toFen(),
                     Fixtures.homeRanksValid(flipped.toFen()));
 
-            // screenRank must invert exactly what toFen did.
+            // screenRank and screenFile must invert exactly what toFen did. A flipped capture is
+            // the board rotated 180 degrees, so both axes reverse.
             for (int e = 0; e <= 9; e++) {
                 assertEquals("screenRank(" + e + ") on a flipped board", 9 - e, flipped.screenRank(e));
                 assertEquals("screenRank(" + e + ") on a normal board", e, plain.screenRank(e));
+            }
+            for (int f = 0; f <= 8; f++) {
+                assertEquals("screenFile(" + f + ") on a flipped board", 8 - f, flipped.screenFile(f));
+                assertEquals("screenFile(" + f + ") on a normal board", f, plain.screenFile(f));
             }
             System.out.println("flipped capture " + file.getName());
             System.out.println("  unflipped " + plain.toFen().split(" ")[0] + "   <- illegal");

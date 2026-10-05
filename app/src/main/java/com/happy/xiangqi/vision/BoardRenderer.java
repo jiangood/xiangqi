@@ -103,9 +103,9 @@ public final class BoardRenderer {
         if (move < 0) {
             return;
         }
-        float fx = (float) g.centreX(Board.file(Move.from(move)));
+        float fx = (float) g.centreX(reading.screenFile(Board.file(Move.from(move))));
         float fy = (float) g.centreY(reading.screenRank(Board.rank(Move.from(move))));
-        float tx = (float) g.centreX(Board.file(Move.to(move)));
+        float tx = (float) g.centreX(reading.screenFile(Board.file(Move.to(move))));
         float ty = (float) g.centreY(reading.screenRank(Board.rank(Move.to(move))));
 
         canvas.drawCircle(fx, fy, radius, fromPaint);

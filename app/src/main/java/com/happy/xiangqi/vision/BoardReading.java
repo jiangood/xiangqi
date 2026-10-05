@@ -10,9 +10,11 @@ public final class BoardReading {
     public final float confidence;
     public final List<CellReading> ambiguous;
     /**
-     * True when the capture shows the board the other way round, i.e. red's back rank is at
-     * the top of the screen. Rank 0 always means "top row of the screen"; this flag records
-     * how that maps onto the engine's rank numbering.
+     * True when the capture shows the board rotated 180&deg;, i.e. red's back rank is at the top
+     * of the screen. Screen file 0 always means "leftmost column"; this flag records how that
+     * maps onto the engine's file and rank numbering. A board held the other way up is a
+     * rotation, not a mirror, so both axes reverse: engine file {@code f} sits on screen file
+     * {@code 8 - f}, engine rank {@code r} on screen rank {@code 9 - r}.
      */
     public final boolean flipped;
 
@@ -55,6 +57,15 @@ public final class BoardReading {
         return flipped ? 9 - engineRank : engineRank;
     }
 
+    /**
+     * Engine file (0 = leftmost from Red's side, the engine's {@code a}) -> file within this
+     * capture. A flipped capture is the board rotated 180&deg;, so the engine's file 0 appears
+     * at the right of the screen.
+     */
+    public int screenFile(int engineFile) {
+        return flipped ? 8 - engineFile : engineFile;
+    }
+
     /** This reading with the board orientation set the other way up. */
     public BoardReading withFlipped(boolean value) {
         return new BoardReading(cells, geometry, redSideToMove, confidence, ambiguous, value);
@@ -82,9 +93,11 @@ public final class BoardReading {
     /**
      * Build a FEN string from the recognised grid.
      *
-     * <p>A FEN lists red's back rank first, which is rank 9 of the engine's numbering. With the
-     * normal layout (red at the bottom) that is the bottom row of the screen, so rank 0 is
-     * written first; with a flipped board the top row is rank 9 and the order reverses.
+     * <p>The FEN starts at black's back rank (the engine's rank 0) and ends at red's. With the
+     * normal layout (red at the bottom) that is the top of the screen, so screen ranks run 0..9;
+     * a flipped capture is the board rotated 180&deg;, so its screen ranks run 9..0 and its
+     * screen files 8..0. Both axes reverse, which is what keeps the position the engine sees the
+     * same handedness as the position on the screen.
      */
     public String toFen() {
         StringBuilder whole = new StringBuilder();
@@ -100,7 +113,7 @@ public final class BoardReading {
             StringBuilder sb = new StringBuilder();
             int run = 0;
             for (int f = 0; f < 9; f++) {
-                String code = codeAt(f, r);
+                String code = codeAt(screenFile(f), r);
                 if (code == null) {
                     run++;
                 } else {

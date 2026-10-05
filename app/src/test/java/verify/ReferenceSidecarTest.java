@@ -155,13 +155,16 @@ public class ReferenceSidecarTest {
     private static String render(BoardReading reading) {
         StringBuilder sb = new StringBuilder();
         sb.append(reading.toFen()).append("\n\n");
+        // Rank 0 is black's back rank and file 0 the engine's a-file: the sidecar's coordinate
+        // system, not the capture's. A flipped capture stores its cells the other way round, so
+        // each engine point is looked up through the orientation mapping.
         for (int r = 0; r < 10; r++) {
             sb.append(String.format("%2d ", r));
             for (int f = 0; f < 9; f++) {
                 if (f > 0) {
                     sb.append(' ');
                 }
-                CellReading cell = Fixtures.cellAt(reading, f, r);
+                CellReading cell = Fixtures.cellAt(reading, reading.screenFile(f), reading.screenRank(r));
                 sb.append(cell != null && cell.code != null ? BoardRenderer.glyph(cell.code) : EMPTY);
             }
             sb.append('\n');
