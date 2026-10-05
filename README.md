@@ -99,7 +99,7 @@
 
 `val/` 里还有几张点住棋子时的真机截图 `picked_up_pawn.png`、`picked_up_general.png`（1.0.11 的「拿起」回归用）和红色在上、悬浮窗报「未找到红帅」的 `红帅未识别.png`（1.0.13）。批量扫描（`references()` 与开局/残局断言）只收 `.jpg`，其余 `.png` 由各自的回归测试或侧车单独读取，不参与批量扫描。
 
-> **历史数据（语料已不在仓库中）**：更早还跑过一批 **195 张真实对局截图**（分三组，含 18 张红方在上），195 张里 194 张通过、1 张漏检一个黑将（0.5% 单点漏检，App 的校验会拦下它并提示，不会给出错误建议）；最低平均置信度 0.859。那批截图后来被删掉了，所以这个数字**无法从干净检出复现**，只作为背景保留。`GameScreenshotsTest` 仍然能跑同一套逐张校验，把截图放到 `images/`（红方在上的放 `images/2/`）即可；目录不存在时它会明确报 **skipped**，不会假装通过。
+> **历史数据（语料已不在仓库中）**：更早还跑过一批 **195 张真实对局截图**（分三组，含 18 张红方在上），195 张里 194 张通过、1 张漏检一个黑将（0.5% 单点漏检，App 的校验会拦下它并提示，不会给出错误建议）；最低平均置信度 0.859。那批截图后来被删掉了，所以这个数字**无法从干净检出复现**，只作为背景保留。`GameScreenshotsTest` 仍然能跑同一套逐张校验，把截图放到 `images/`（红方在上的放 `images/2/`）即可；目录不存在时它会明确报 **skipped**，不会假装通过。逐张校验现在以 `Fixtures.problems`（合法性下限）为门槛：除了 `GameScreenshotsTest.KNOWN_LEGALITY_MISSES` 里按「目录/文件名」列出的已知漏检，任何一张踩线都会让测试失败——若那批语料连同那张黑将漏检一并恢复，把它的文件名（和症状）写进这个白名单即可。
 
 ### 「认不准」是怎么判的
 
@@ -149,18 +149,18 @@
 
 **1.0.14**：把格点重拟合从四参数（原点 + 每轴步长）升级为**完整仿射**，修复整屏轻微旋转时的漏读。之前用 `SingleShotTest` 探过一个隐患：把开局截图旋转仅 **1.0°** 置信度就从 0.981 掉到 0.790、**1.5°** 时 32 子只剩 23 子、2.0° 只剩 12 子——悬浮窗抓的一帧手持截图就可能带这个角度。原因是重拟合没有旋转自由度，而旋转会让远端几路偏离轴对齐的粗搜栅格 `{−6,−3,0,3,6}`（1° 时约 18px，超出范围），于是一开始就凑不齐 10 个锚点、再无从纠正。现在 `fitLattice` 拟合 `x = a0 + a1·file + a2·rank`、`y = b0 + b1·file + b2·rank`（3×3 正规方程 + Cramer 法则，两个方向共用设计矩阵），锚点不足 10 个时先按更宽的 `BOOTSTRAP_OFFSETS`（±18px）补一趟粗搜、再把锚点门槛从 0.78 放宽到 0，旋转帧因此能启动重拟合。仿射模型多两个自由度、会吸收格子级抖动，所以只在它的 RMS 残差比旧轴对齐模型小 20% 以上时才启用（`AFFINE_GAIN`），普通截图走的仍是老路径：开局那张的 origin（70.41/657.87）、置信度 0.981、narrowest margin 0.374 与改动前逐位相同。实测旋转 0.5°/1.0°/1.5°/2.0° 全部精确读出 32 子（置信度 0.966/0.930/0.936/0.919），新增回归 `aSlightlyRotatedCaptureStillReads`。`BoardGeometry` 仍是公开契约（下游的校准页、叠加图、Settings 持久化都不受影响）：仿射的交叉项只用于读取取样，对外报告的是它的轴对齐等价。
 
-**1.0.15**：修复同色字形「俥读成仕」。`val/sandbox_endgame_110.png` 里红俥在九宫内（file 4 rank 8）：仿射重拟合后细搜（±2px）把真正的模板峰漏在 +4~+6px 之外，同色的仕以 **0.619 / margin 0.150** 勉强过线胜出；粗搜在 off(4,0) 其实早拿到 **0.853**，却被重拟合后的细搜整盘覆盖。`BoardRecogniser` 现在对细搜里**只靠 `SCORE_SLACK` 才成立**的格子（分数落在 `presenceThreshold - SCORE_SLACK` 与 `presenceThreshold` 之间）再用粗搜栅格（±6px）复核一遍、取分数更高的对齐。限制在 slack 档：空盘最高约 0.54、够不到这档，所以不会把空格升成棋子，只会改判字形与取样点。红俥因此以 0.724 / margin 0.152 胜出，`ReferenceSidecarTest` 全绿。顺带核对 `sandbox_mid_083.png`：其侧车原把 file 5 rank 6 记成黑卒，但截图该格与同图 file 7 rank 0 的黑車逐像素一致（模板 NCC 0.759，卒模板只有 0.461），属侧车笔误，已改正为 `P3Nr2P`——识别本来就读对了。
+**1.0.15**：修复同色字形「俥读成仕」。`val/sandbox_endgame_110.png` 里红俥在九宫内（file 4 rank 8）：仿射重拟合后细搜（±2px）把真正的模板峰漏在 +4~+6px 之外，同色的仕以 **0.619 / margin 0.150** 勉强过线胜出；粗搜在 off(4,0) 其实早拿到 **0.853**，却被重拟合后的细搜整盘覆盖。`BoardRecogniser` 现在对细搜里**只靠 `SCORE_SLACK` 才成立**的格子（分数落在 `presenceThreshold - SCORE_SLACK` 与 `presenceThreshold` 之间）再用粗搜栅格（±6px）复核一遍、取分数更高的对齐。限制在 slack 档：空盘最高约 0.54、够不到这档，所以不会把空格升成棋子，只会改判字形与取样点。红俥因此以 0.724 / margin 0.152 胜出，`ReferenceSidecarTest` 全绿。顺带核对 `sandbox_mid_083.png`：其侧车原把 file 5 rank 6 记成黑卒，但截图该格与同图 file 7 rank 0 的黑車逐像素一致（模板 NCC 0.759，卒模板只有 0.461），属侧车笔误，已改正为 `P3Nr2P`——识别本来就读对了。另加 `val/start_red_at_top.png` 的黑方回归 `BlackAtTheBottomTest`：红方在上的真机截图经 `BoardValidator.forPlayer` 翻正、以黑方为行棋方交给引擎，推荐走法按黑方记谱（阿拉伯数字、进=向 rank 增大）。
 
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest   # 77 个 JVM 单元测试（含真实识别验证）
+.\gradlew.bat :app:testDebugUnitTest   # 78 个 JVM 单元测试（含真实识别验证）
 .\gradlew.bat :app:assembleDebug
 ```
 
-`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜）、照面将军判定、识别结果校验（缺将/超子/朝向反了），以及在桌面 JVM 上跑 `BoardRecogniser` 本体。
+`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜）、黑方在下时按黑方给招、照面将军判定、识别结果校验（缺将/超子/朝向反了），以及在桌面 JVM 上跑 `BoardRecogniser` 本体。
 
 识别验证用桌面 OpenCV（`org.openpnp:opencv`）跑真实模板与 `val/` 里的真实截图。`app/build.gradle.kts` 在 `test*` 配置上排除了 Android 的 `org.opencv:opencv` AAR——两套 `org.opencv.*` 会抢同一个原生库的注册，必须只留桌面绑定。测试间的公共部分（模板加载、图片解码、合法性规则、ASCII 盘面）都收在 `verify/Fixtures.java`，判定规则只有一份。
 

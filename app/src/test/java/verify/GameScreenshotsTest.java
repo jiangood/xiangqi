@@ -7,50 +7,80 @@ import static org.junit.Assume.assumeTrue;
 
 import com.happy.xiangqi.vision.BoardGeometry;
 import com.happy.xiangqi.vision.BoardReading;
+import com.happy.xiangqi.vision.BoardRecogniser;
 import com.happy.xiangqi.vision.CellReading;
 
 import org.junit.BeforeClass;
 import org.junit.Test;
+import org.opencv.core.Mat;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Batch run over a bulk corpus of real captured games.
  *
+ * <p>A bulk capture has no ground truth, so this cannot check the board; what it checks is the
+ * legality floor {@link Fixtures#problems}. Any capture that trips it is reported, and the run
+ * fails unless the capture is named in {@link #KNOWN_LEGALITY_MISSES}. The app refuses to advise
+ * on a reading that trips the floor, so a problem is a bug even when the underlying board might
+ * have been right.
+ *
  * <p>The corpus is <b>not</b> in the repository. With no corpus these tests report themselves
- * as <i>skipped</i> rather than passing on nothing.
+ * as <i>skipped</i> rather than passing on nothing — a silent pass would look like a green
+ * regression net while checking no images at all. Drop captures under {@code images/}
+ * (red-at-top ones under {@code images/2}) and the skips turn back into real sweeps.
  */
 public class GameScreenshotsTest {
 
+    /**
+     * Captures whose misread is already known and accepted, keyed by {@code parent/name}. The
+     * historical 195-capture corpus read clean apart from exactly one file that lost a black
+     * general (a 0.5 % single-point miss the validator catches); that corpus is gone, so the
+     * list is empty. If it is ever restored, name that file here — with its symptom — rather
+     * than loosening the sweep for everything.
+     */
+    private static final Map<String, String> KNOWN_LEGALITY_MISSES = Collections.emptyMap();
+
     /** The corpus, or skips the calling test when there is none. */
-    private java.util.List<java.io.File> corpus(String sub) {
-        java.io.File dir = sub == null || sub.isEmpty()
+    private List<File> corpus(String sub) {
+        File dir = sub == null || sub.isEmpty()
                 ? Fixtures.imagesDir()
-                : new java.io.File(Fixtures.imagesDir(), sub);
+                : new File(Fixtures.imagesDir(), sub);
         assumeTrue("no capture corpus at " + dir.getPath(), dir.isDirectory());
-        java.util.List<java.io.File> shots = Fixtures.imageFiles(dir);
+        List<File> shots = Fixtures.imageFiles(dir);
         assumeTrue("no captures under " + dir.getPath(), !shots.isEmpty());
         return shots;
     }
 
-    private java.util.List<java.io.File> corpus() {
+    private List<File> corpus() {
         return corpus("");
     }
 
     @Test
-    public void everyCapturedGameScreenshotReadsAsALegalPosition() {
-        java.util.List<java.io.File> files = corpus();
+    public void theCorpusReadsAsLegalPositionsApartFromKnownMisses() {
+        List<File> files = corpus();
         System.out.println("scanning " + files.size() + " screenshots under "
                 + Fixtures.imagesDir().getPath());
 
-        com.happy.xiangqi.vision.BoardRecogniser rec = Fixtures.recogniser();
-        java.util.List<String> bad = new java.util.ArrayList<>();
-        java.util.Map<Integer, Integer> counts = new java.util.HashMap<>();
-        java.util.Set<String> dims = new java.util.HashSet<>();
+        BoardRecogniser rec = Fixtures.recogniser();
+        List<String> unexpected = new ArrayList<>();
+        List<String> known = new ArrayList<>();
+        Map<Integer, Integer> counts = new HashMap<>();
+        Set<String> dims = new HashSet<>();
         float worstConfidence = 1.0f;
         String worstFile = "";
         int startPositions = 0;
         int flippedCount = 0;
 
-        for (java.io.File f : files) {
+        for (File f : files) {
             Fixtures.Reference ref = Fixtures.readEitherOrientation(f, rec);
             BoardReading r = ref.reading;
 
@@ -67,27 +97,39 @@ public class GameScreenshotsTest {
                 startPositions++;
             }
 
-            java.util.List<String> p = Fixtures.problems(r);
-            if (!p.isEmpty()) {
-                bad.add(f.getParentFile().getName() + "/" + f.getName() + ": "
-                        + r.getPieceCount() + " pieces"
-                        + (r.flipped ? " (flipped) " : " ")
-                        + "- " + p);
+            String key = f.getParentFile().getName() + "/" + f.getName();
+            List<String> problems = Fixtures.problems(r);
+            if (problems.isEmpty()) {
+                continue;
+            }
+            String line = key + ": " + r.getPieceCount() + " pieces"
+                    + (r.flipped ? " (flipped) " : " ") + "- " + problems;
+            if (KNOWN_LEGALITY_MISSES.containsKey(key)) {
+                known.add(line + "  [known: " + KNOWN_LEGALITY_MISSES.get(key) + "]");
+            } else {
+                unexpected.add(line);
             }
         }
 
         System.out.println("image sizes: " + dims);
-        System.out.println("piece-count histogram: " + new java.util.TreeMap<>(counts));
+        System.out.println("piece-count histogram: " + new TreeMap<>(counts));
         System.out.println("positions equal to the start position: " + startPositions);
         System.out.println("captures read as red-at-top: " + flippedCount);
         System.out.println(String.format("lowest mean confidence: %.3f (%s)", worstConfidence, worstFile));
-        System.out.println("screenshots with problems: " + bad.size() + " / " + files.size());
-        for (int i = 0; i < Math.min(25, bad.size()); i++) {
-            System.out.println("  " + bad.get(i));
+        System.out.println("known misses: " + known.size());
+        for (String line : known) {
+            System.out.println("  " + line);
         }
-        if (bad.size() > 25) {
-            System.out.println("  ... and " + (bad.size() - 25) + " more");
+        System.out.println("unexpected problems: " + unexpected.size() + " / " + files.size());
+        for (int i = 0; i < Math.min(25, unexpected.size()); i++) {
+            System.out.println("  " + unexpected.get(i));
         }
+        if (unexpected.size() > 25) {
+            System.out.println("  ... and " + (unexpected.size() - 25) + " more");
+        }
+
+        assertTrue("captures with unexpected legality problems:\n  "
+                + String.join("\n  ", unexpected), unexpected.isEmpty());
     }
 
     /**
@@ -95,10 +137,10 @@ public class GameScreenshotsTest {
      */
     @Test
     public void flippedCapturesAreReportedWithTheCorrectRankOrder() {
-        java.io.File file = corpus("2").get(0);
-        org.opencv.core.Mat m = Fixtures.decode(file);
+        File file = corpus("2").get(0);
+        Mat m = Fixtures.decode(file);
         try {
-            com.happy.xiangqi.vision.BoardRecogniser rec = Fixtures.recogniser();
+            BoardRecogniser rec = Fixtures.recogniser();
             BoardReading plain = rec.recognise(m, true, BoardGeometry.DEFAULT, false);
             BoardReading flipped = rec.recognise(m, true, BoardGeometry.DEFAULT, true);
 
@@ -128,8 +170,8 @@ public class GameScreenshotsTest {
         }
     }
 
-    private static java.util.List<String> codes(BoardReading r) {
-        java.util.List<String> out = new java.util.ArrayList<>();
+    private static List<String> codes(BoardReading r) {
+        List<String> out = new ArrayList<>();
         for (CellReading c : r.cells) {
             out.add(c.code);
         }
