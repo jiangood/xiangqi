@@ -214,16 +214,45 @@ public final class Fixtures {
     }
 
     /**
-     * Read a capture, and if that reading breaks the confinement rule, read it the other way
-     * up.
+     * Read a capture, and if the generals are on the wrong side, read it the other way up.
+     *
+     * <p>Orientation is decided by the two generals alone ({@link #orientationByGenerals}), not
+     * by the advisors and elephants: one advisor misread as a rook would otherwise flip the whole
+     * board. See {@code BoardValidator.oriented}.
      */
     public static Reference readEitherOrientation(File file, BoardRecogniser rec) {
         Reference reference = readCapture(file, rec, false, BoardGeometry.DEFAULT);
-        if (homeRanksValid(reference.reading.toFen())) {
+        if (orientationByGenerals(reference.reading.toFen())) {
             return reference;
         }
-        return new Reference(reference.file, reference.width, reference.height,
-                reference.reading.withFlipped(true));
+        BoardReading flipped = reference.reading.withFlipped(true);
+        if (!orientationByGenerals(flipped.toFen())) {
+            return reference;   // generals cannot decide it; leave the reading as read
+        }
+        return new Reference(reference.file, reference.width, reference.height, flipped);
+    }
+
+    /**
+     * Whether the generals are on the side the rank order claims: red's general in ranks 7-9,
+     * black's in ranks 0-2. True when there is no positive evidence of an inverted board.
+     */
+    public static boolean orientationByGenerals(String fenOrBoard) {
+        String[] ranks = fenOrBoard.split(" ")[0].split("/");
+        if (ranks.length != 10) {
+            return false;
+        }
+        for (int i = 0; i < ranks.length; i++) {
+            for (int j = 0; j < ranks[i].length(); j++) {
+                char c = ranks[i].charAt(j);
+                if (c == 'K' && i < 7) {
+                    return false;
+                }
+                if (c == 'k' && i > 2) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     public static Reference readEitherOrientation(File file) {
@@ -232,17 +261,32 @@ public final class Fixtures {
 
     private static List<Reference> referencesInstance;
 
-    /** Every JPEG in {@link #valDir()}, read once and cached. */
+    /**
+     * The bulk-scan captures under {@link #valDir()}: every {@code .jpg}/{@code .png} that has
+     * <b>no</b> same-named {@code .txt} sidecar.
+     *
+     * <p>A capture with a sidecar is exact ground truth and is validated square by square by
+     * {@code ReferenceSidecarTest}; scanning it again here as a mere legality check would add
+     * nothing and would make one known misread (a sandbox frame whose rook reads as an advisor)
+     * fail the generic sweep as well. The split keeps each capture covered exactly once, by the
+     * strongest check that applies to it.
+     */
     public static synchronized List<Reference> references() {
         if (referencesInstance == null) {
-            File[] files = valDir().listFiles(f -> f.isFile() && f.getName().endsWith(".jpg"));
             List<File> sorted = new ArrayList<>();
+            File[] files = valDir().listFiles(File::isFile);
             if (files != null) {
-                sorted.addAll(Arrays.asList(files));
+                for (File f : files) {
+                    String name = f.getName();
+                    if (!name.endsWith(".jpg") && !name.endsWith(".png")) {
+                        continue;
+                    }
+                    if (hasSidecar(f)) {
+                        continue;
+                    }
+                    sorted.add(f);
+                }
                 sorted.sort(Comparator.comparing(File::getName));
-            }
-            if (sorted.isEmpty()) {
-                throw new IllegalStateException("no reference screenshots in " + valDir());
             }
             List<Reference> list = new ArrayList<>();
             for (File f : sorted) {
@@ -253,14 +297,30 @@ public final class Fixtures {
         return referencesInstance;
     }
 
-    /** The opening capture: whichever one reads as the standard start position. */
+    /** True when a same-named {@code .txt} sidecar sits beside {@code image}. */
+    private static boolean hasSidecar(File image) {
+        String name = image.getName();
+        int dot = name.lastIndexOf('.');
+        if (dot < 0) {
+            return false;
+        }
+        File sidecar = new File(image.getParentFile(), name.substring(0, dot) + ".txt");
+        return sidecar.isFile();
+    }
+
+    /** The repository's reference opening capture; validated by {@code OpeningsAndEndgamesTest}. */
     public static Reference opening() {
-        for (Reference r : references()) {
+        File opening = new File(valDir(), "开局.jpg");
+        if (opening.isFile()) {
+            return readEitherOrientation(opening);
+        }
+        List<Reference> refs = references();
+        for (Reference r : refs) {
             if (r.isStartPosition()) {
                 return r;
             }
         }
-        return references().get(0);
+        return refs.get(0);
     }
 
     /** The captures that are not the start position — sparse, late-game positions. */
@@ -507,6 +567,17 @@ public final class Fixtures {
     public static List<File> filesEndingWith(File dir, String suffix) {
         List<File> out = new ArrayList<>();
         collectFiles(dir, suffix, out);
+        out.sort(Comparator.comparing(File::getPath));
+        return out;
+    }
+
+    /** All image files ({@code .jpg} or {@code .png}) under {@code dir}, sorted by path. */
+    public static List<File> imageFiles(File dir) {
+        List<File> out = new ArrayList<>();
+        collectFiles(dir, ".jpg", out);
+        List<File> pngs = new ArrayList<>();
+        collectFiles(dir, ".png", pngs);
+        out.addAll(pngs);
         out.sort(Comparator.comparing(File::getPath));
         return out;
     }

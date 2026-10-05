@@ -42,7 +42,8 @@ import java.util.concurrent.Future;
  * 5. Each square also records how far the winner beats the best *other* piece type;
  *    that margin, not the raw correlation, is what {@link #marginThreshold} is compared
  *    against.
- * 6. Confident matches least-squares refit the lattice, then the board is re-read.
+ * 6. Confident matches least-squares refit the lattice — a full affine model, so a slightly
+ *    rotated capture is absorbed too — and then the board is re-read.
  *
  * <p>This class deliberately depends on nothing but OpenCV, so the exact code that ships in
  * the app can also be executed on a plain JVM (see {@code app/src/test/java/verify}).
@@ -109,6 +110,9 @@ public class BoardRecogniser {
     }
 
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
+    private static final java.util.concurrent.atomic.AtomicInteger DEBUG_N =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * Ranks are independent, so the heavy per-square search runs on this shared pool. Null on a
@@ -329,27 +333,41 @@ public class BoardRecogniser {
         Mat source = toBgra(frame);
         try {
             BoardGeometry geometry = BoardGeometry.fromFractions(w, h, fractions);
+            Lattice lat = Lattice.of(geometry);
             // Pass 1: cheap search to obtain anchors.
-            BoardReading reading = readBoard(source, geometry, redSideToMove, true, flipped);
+            BoardReading reading = readBoard(source, lat, redSideToMove, true, flipped);
+            // A capture that is rotated by more than a degree or so displaces the far ranks
+            // beyond the coarse offset grid, so the first pass can find fewer than the ten
+            // anchors the refit needs. Bootstrap once with a wider grid before giving up; an
+            // ordinary capture never reaches this because the first pass already has anchors.
+            if (countAnchors(reading) < 10) {
+                BoardReading wide = readBoard(source, lat, redSideToMove, true, flipped,
+                        BOOTSTRAP_OFFSETS);
+                if (countAnchors(wide) > countAnchors(reading)) {
+                    reading = wide;
+                }
+            }
             // Pass 2..n: refit the lattice from confident matches and re-read.
             int iter = 0;
             while (iter < 2) {
-                List<CellReading> anchors = new ArrayList<>();
-                for (CellReading cell : reading.cells) {
-                    if (cell.code != null && cell.score > 0.78f) {
-                        anchors.add(cell);
-                    }
+                Lattice fit = fitLattice(anchorsAt(reading, 0.78f));
+                if (fit == null) {
+                    // A rotated capture scores its pieces lower at the unre fitted lattice, so a
+                    // strict bar can leave fewer than the ten anchors the refit needs. Fall back
+                    // to every classified piece; the fit is robust to a few bad anchors.
+                    fit = fitLattice(anchorsAt(reading, 0f));
                 }
-                BoardGeometry fit = fitLattice(anchors);
                 if (fit == null) {
                     break;
                 }
-                double delta = Math.abs(fit.originX - geometry.originX)
-                        + Math.abs(fit.originY - geometry.originY)
-                        + Math.abs(fit.stepX - geometry.stepX)
-                        + Math.abs(fit.stepY - geometry.stepY);
-                geometry = fit;
-                reading = readBoard(source, geometry, redSideToMove, false, flipped);
+                double delta = Math.abs(fit.a0 - lat.a0)
+                        + Math.abs(fit.b0 - lat.b0)
+                        + Math.abs(fit.a1 - lat.a1)
+                        + Math.abs(fit.b2 - lat.b2)
+                        + Math.abs(fit.a2 - lat.a2)
+                        + Math.abs(fit.b1 - lat.b1);
+                lat = fit;
+                reading = readBoard(source, lat, redSideToMove, false, flipped);
                 if (delta < 0.3) {
                     break;
                 }
@@ -404,67 +422,246 @@ public class BoardRecogniser {
         return out;
     }
 
-    private BoardGeometry fitLattice(List<CellReading> anchors) {
+    /** How many cells the refit would treat as confident anchors. */
+    private static int countAnchors(BoardReading reading) {
+        return anchorsAt(reading, 0.78f).size();
+    }
+
+    /** The classified cells whose score clears {@code minScore}, for the lattice refit. */
+    private static List<CellReading> anchorsAt(BoardReading reading, float minScore) {
+        List<CellReading> anchors = new ArrayList<>();
+        for (CellReading cell : reading.cells) {
+            if (cell.code != null && cell.score > minScore) {
+                anchors.add(cell);
+            }
+        }
+        return anchors;
+    }
+
+    /**
+     * Least-squares fit of the full affine lattice to the confident matches: screen x and y are
+     * each a linear function of (file, rank). The design matrix is shared, so its 3x3 normal
+     * equations are built once and inverted once; the two right-hand sides (x and y) then reuse
+     * the inverse. Returns {@code null} when there are too few anchors or the system is singular.
+     *
+     * <p>Only 10 of the 90 squares need to be confident for this to run; a sparse endgame with
+     * fewer pieces keeps the guessed lattice, which is exactly what the coarse offsets are for.
+     */
+    private Lattice fitLattice(List<CellReading> anchors) {
         if (anchors.size() < 10) {
             return null;
         }
-        double sumR = 0.0;
-        double sumR2 = 0.0;
-        double sumF = 0.0;
-        double sumF2 = 0.0;
-        double sumY = 0.0;
-        double sumRY = 0.0;
-        double sumX = 0.0;
-        double sumFX = 0.0;
+        // Normal equations for [1, file, rank] . [a0, a1, a2] = x (and the same shape for y).
+        double s1 = 0, sf = 0, sr = 0, sff = 0, srr = 0, sfr = 0;
+        double sx = 0, sxf = 0, sxr = 0;
+        double sy = 0, syf = 0, syr = 0;
         for (CellReading a : anchors) {
-            double r = a.rank;
             double f = a.file;
-            double y = a.centreY;
-            double x = a.centreX;
-            sumR += r;
-            sumR2 += r * r;
+            double r = a.rank;
+            s1 += 1;
+            sf += f;
+            sr += r;
+            sff += f * f;
+            srr += r * r;
+            sfr += f * r;
+            sx += a.centreX;
+            sxf += f * a.centreX;
+            sxr += r * a.centreX;
+            sy += a.centreY;
+            syf += f * a.centreY;
+            syr += r * a.centreY;
+        }
+        double[][] m = {
+                {s1, sf, sr},
+                {sf, sff, sfr},
+                {sr, sfr, srr},
+        };
+        double det = det3(m);
+        if (Math.abs(det) < 1e-9) {
+            return null;
+        }
+        double[] xc = solve3(m, det, sx, sxf, sxr);
+        double[] yc = solve3(m, det, sy, syf, syr);
+        if (xc == null || yc == null) {
+            return null;
+        }
+        // Guard against a degenerate fit: the axis steps must stay positive and sane.
+        double stepX = Math.hypot(xc[1], yc[1]);
+        double stepY = Math.hypot(xc[2], yc[2]);
+        if (stepX <= 1.0 || stepY <= 1.0) {
+            return null;
+        }
+        Lattice affine = new Lattice(xc[0], xc[1], xc[2], yc[0], yc[1], yc[2]);
+        // The two extra cross terms soak up per-cell jitter (each anchor is a correlation peak,
+        // not the true centre) and can pull the lattice away from where the axis-aligned model
+        // would put it, even when the capture is not rotated. Only accept the affine model when
+        // it explains the anchors meaningfully better than the axis-aligned one; otherwise keep
+        // the old behaviour exactly, so an ordinary capture reads the same as before.
+        Lattice axis = axisAlignedFit(anchors);
+        if (axis == null) {
+            return affine;
+        }
+        double affineRms = residual(affine, anchors);
+        if (affineRms > residual(axis, anchors) * AFFINE_GAIN) {
+            return axis;
+        }
+        return affine;
+    }
+
+    /** The previous four-parameter fit: origin and per-axis step, no cross terms. */
+    private Lattice axisAlignedFit(List<CellReading> anchors) {
+        double sumF = 0, sumF2 = 0, sumR = 0, sumR2 = 0;
+        double sumX = 0, sumFX = 0, sumY = 0, sumRY = 0;
+        for (CellReading a : anchors) {
+            double f = a.file;
+            double r = a.rank;
             sumF += f;
             sumF2 += f * f;
-            sumY += y;
-            sumRY += r * y;
-            sumX += x;
-            sumFX += f * x;
+            sumR += r;
+            sumR2 += r * r;
+            sumX += a.centreX;
+            sumFX += f * a.centreX;
+            sumY += a.centreY;
+            sumRY += r * a.centreY;
         }
         double n = anchors.size();
-        double dr = n * sumR2 - sumR * sumR;
         double df = n * sumF2 - sumF * sumF;
-        if (Math.abs(dr) < 1e-6 || Math.abs(df) < 1e-6) {
+        double dr = n * sumR2 - sumR * sumR;
+        if (Math.abs(df) < 1e-6 || Math.abs(dr) < 1e-6) {
             return null;
         }
-        double stepY = (n * sumRY - sumR * sumY) / dr;
         double stepX = (n * sumFX - sumF * sumX) / df;
-        double originY = (sumY - stepY * sumR) / n;
-        double originX = (sumX - stepX * sumF) / n;
-        if (stepY <= 1.0 || stepX <= 1.0) {
+        double stepY = (n * sumRY - sumR * sumY) / dr;
+        if (stepX <= 1.0 || stepY <= 1.0) {
             return null;
         }
-        return new BoardGeometry(originX, originY, stepX, stepY);
+        double originX = (sumX - stepX * sumF) / n;
+        double originY = (sumY - stepY * sumR) / n;
+        return Lattice.of(new BoardGeometry(originX, originY, stepX, stepY));
+    }
+
+    /** Root-mean-square distance between where the lattice predicts each anchor and where it is. */
+    private static double residual(Lattice lat, List<CellReading> anchors) {
+        double sum = 0;
+        for (CellReading a : anchors) {
+            double dx = lat.x(a.file, a.rank) - a.centreX;
+            double dy = lat.y(a.file, a.rank) - a.centreY;
+            sum += dx * dx + dy * dy;
+        }
+        return Math.sqrt(sum / anchors.size());
+    }
+
+    private static double det3(double[][] m) {
+        return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    }
+
+    /** Solve a 3x3 system whose matrix has the given determinant; null if it is near-singular. */
+    private static double[] solve3(double[][] m, double det, double b0, double b1, double b2) {
+        // Cramer's rule: the col-th unknown is det(m with column col replaced by b) / det.
+        double a0 = det3(replace(m, 0, b0, b1, b2)) / det;
+        double a1 = det3(replace(m, 1, b0, b1, b2)) / det;
+        double a2 = det3(replace(m, 2, b0, b1, b2)) / det;
+        if (!Double.isFinite(a0) || !Double.isFinite(a1) || !Double.isFinite(a2)) {
+            return null;
+        }
+        return new double[]{a0, a1, a2};
+    }
+
+    private static double[][] replace(double[][] m, int col, double b0, double b1, double b2) {
+        double[][] out = new double[3][3];
+        for (int row = 0; row < 3; row++) {
+            out[row][0] = m[row][0];
+            out[row][1] = m[row][1];
+            out[row][2] = m[row][2];
+        }
+        out[0][col] = b0;
+        out[1][col] = b1;
+        out[2][col] = b2;
+        return out;
+    }
+
+    /**
+     * An affine model of the lattice: screen position as a linear function of (file, rank).
+     *
+     * <p>Fitting only origin and step (four numbers, both axes independent) cannot represent a
+     * capture that is slightly rotated, as a floating-window grab of a hand-held frame can be.
+     * The full affine adds the two cross terms, so a fraction of a degree of rotation or shear
+     * no longer accumulates into a whole-step error at the board's corners. The {@link #fitLattice}
+     * pass already least-squares refits from confident matches; this just gives it the two extra
+     * degrees of freedom, and falls back to the axis-aligned model when the cross terms are tiny.
+     */
+    private static final class Lattice {
+        final double a0;  // x at (file, rank) = (0, 0)
+        final double a1;  // dx per file
+        final double a2;  // dx per rank
+        final double b0;  // y at (0, 0)
+        final double b1;  // dy per file
+        final double b2;  // dy per rank
+
+        Lattice(double a0, double a1, double a2, double b0, double b1, double b2) {
+            this.a0 = a0;
+            this.a1 = a1;
+            this.a2 = a2;
+            this.b0 = b0;
+            this.b1 = b1;
+            this.b2 = b2;
+        }
+
+        /** The axis-aligned model, as a special case with zero cross terms. */
+        static Lattice of(BoardGeometry g) {
+            return new Lattice(g.originX, g.stepX, 0.0, g.originY, 0.0, g.stepY);
+        }
+
+        double x(int file, int rank) {
+            return a0 + a1 * file + a2 * rank;
+        }
+
+        double y(int file, int rank) {
+            return b0 + b1 * file + b2 * rank;
+        }
+
+        /**
+         * The equivalent {@link BoardGeometry} for anything downstream (overlays, calibration,
+         * persistence): origin and per-axis step taken along the axes, ignoring the cross terms.
+         * Rotation is at most a fraction of a degree, so the overlays that use this stay within a
+         * pixel of the piece.
+         */
+        BoardGeometry geometry() {
+            return new BoardGeometry(a0, b0, a1, b2);
+        }
     }
 
     /** Read all 90 intersections. {@code coarse} widens the local search and uses one template per code. */
-    private BoardReading readBoard(Mat src, BoardGeometry g, boolean redSideToMove,
+    private BoardReading readBoard(Mat src, Lattice lat, boolean redSideToMove,
                                    boolean coarse, boolean flipped) {
+        return readBoard(src, lat, redSideToMove, coarse, flipped, null);
+    }
+
+    /**
+     * Read all 90 intersections, optionally with an explicit offset grid (used by the bootstrap
+     * pass for a rotated capture; see {@link #BOOTSTRAP_OFFSETS}).
+     */
+    private BoardReading readBoard(Mat src, Lattice lat, boolean redSideToMove,
+                                   boolean coarse, boolean flipped, double[] offsetsOverride) {
         List<Tpl> set = coarse ? representatives : templates;
-        double[] offsets = coarse ? COARSE_OFFSETS : FINE_OFFSETS;
+        double[] offsets = offsetsOverride != null ? offsetsOverride
+                : (coarse ? COARSE_OFFSETS : FINE_OFFSETS);
         CellReading[] cells = new CellReading[90];
 
         // Follow the board's scale: the templates are 96 px cuts from the reference
         // capture, so a screen that draws the pieces larger needs a proportionally larger
         // window before it is resized back down to CANON for scoring.
-        int winW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
-        int winH = clampWindow((int) Math.round(CANON * (g.stepY / REFERENCE.stepY)));
+        int winW = clampWindow((int) Math.round(CANON * (stepX(lat) / REFERENCE.stepX)));
+        int winH = clampWindow((int) Math.round(CANON * (stepY(lat) / REFERENCE.stepY)));
         double offsetScaleX = winW / (double) CANON;
         double offsetScaleY = winH / (double) CANON;
 
         if (POOL == null) {
             Scratch sc = SCRATCH.get();
             for (int rank = 0; rank < 10; rank++) {
-                readRank(src, g, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
+                readRank(src, lat, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
                         rank, cells, sc);
             }
         } else {
@@ -473,26 +670,40 @@ public class BoardRecogniser {
             for (int rank = 0; rank < 10; rank++) {
                 final int r = rank;
                 tasks.add(() -> {
-                    readRank(src, g, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
+                    readRank(src, lat, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
                             r, cells, SCRATCH.get());
                     return null;
                 });
             }
             await(tasks, "recognition");
         }
-        return new BoardReading(Arrays.asList(cells), g, redSideToMove, 0f,
+        return new BoardReading(Arrays.asList(cells), lat.geometry(), redSideToMove, 0f,
                 new ArrayList<CellReading>(), flipped);
     }
 
+    /** Horizontal step at mid-board, used to scale the crop window (rotation-agnostic). */
+    private static double stepX(Lattice lat) {
+        return Math.hypot(lat.a1, lat.b1);
+    }
+
+    /** Vertical step at mid-board, used to scale the crop window (rotation-agnostic). */
+    private static double stepY(Lattice lat) {
+        return Math.hypot(lat.a2, lat.b2);
+    }
+
     /** Read one rank (9 intersections) into {@code cells[rank * 9 + file]}. */
-    private void readRank(Mat src, BoardGeometry g, List<Tpl> set, double[] offsets,
+    private void readRank(Mat src, Lattice lat, List<Tpl> set, double[] offsets,
                           int winW, int winH, double offsetScaleX, double offsetScaleY,
                           int rank, CellReading[] cells, Scratch sc) {
         Mat win = sc.window;
         Mat small = sc.shrunk;
+        // An advisor is physically impossible in the middle four ranks, whichever way up the
+        // board is; see classify(). Excluding the advisor templates there stops a rook from being
+        // read as one. The rank is fixed for the whole call, so the flag is too.
+        boolean allowShi = rank < 3 || rank > 6;
         for (int file = 0; file < 9; file++) {
-            double cx = g.centreX(file);
-            double cy = g.centreY(rank);
+            double cx = lat.x(file, rank);
+            double cy = lat.y(file, rank);
             int x0 = (int) Math.round(cx - winW / 2.0);
             int y0 = (int) Math.round(cy - winH / 2.0);
 
@@ -518,7 +729,19 @@ public class BoardRecogniser {
                     readPixels(small, sc);
                     // Best template, plus the best template of a *different* piece type: the
                     // gap between the two is what says whether the class is settled.
-                    Match m = classify(set, sc);
+                    Match m = classify(set, sc, allowShi);
+                    if (file == 4 && rank == 8 && System.getenv("XIANGQI_DEBUG_CELL") != null) {
+                        System.out.println(String.format(
+                                "    cell 4/8 off(%.0f,%.0f) win=%s %.3f margin %.3f (win=%dx%d at %d,%d)",
+                                dx, dy, m.code, m.score, m.margin, winW, winH, sx, sy));
+                        if (dx == 2.0 && dy == 0.0) {
+                            int n = DEBUG_N.incrementAndGet();
+                            org.opencv.imgcodecs.Imgcodecs.imwrite(
+                                    "app/src/test/resources/val/_dbg_win_" + n + ".png", win);
+                            org.opencv.imgcodecs.Imgcodecs.imwrite(
+                                    "app/src/test/resources/val/_dbg_small_" + n + ".png", small);
+                        }
+                    }
                     if (m.score > bestScore) {
                         bestScore = m.score;
                         bestCode = m.code;
@@ -702,12 +925,30 @@ public class BoardRecogniser {
 
     /** Score the current {@link Scratch#pix} crop against every template in {@code set}. */
     private Match classify(List<Tpl> set, Scratch sc) {
+        return classify(set, sc, true);
+    }
+
+    /**
+     * Score the current crop against every template, optionally excluding the advisors.
+     *
+     * <p>An advisor (red 仕 / black 士) can only ever stand in one of the two palaces: ranks 0-2
+     * or ranks 7-9. In the middle four ranks (3-6) an advisor is impossible <em>whichever way up
+     * the capture is</em>, so a match that puts one there is a same-colour glyph confusion — in
+     * practice a rook misread as an advisor, which is exactly the failure the sandbox captures in
+     * {@code val/} exposed. When {@code allowShi} is false those templates are skipped and the
+     * crop is classified against the remaining piece types, so the rook wins outright instead of
+     * scraping past the margin bar and then tripping the palace rule downstream.
+     */
+    private Match classify(List<Tpl> set, Scratch sc, boolean allowShi) {
         // The crop's masked mean and norm do not depend on the template, so they are computed
         // once here instead of once per template inside score().
         prepareCrop(sc);
         Match m = new Match();
         float runnerUp = -2f;
         for (Tpl t : set) {
+            if (!allowShi && t.code.endsWith("_shi")) {
+                continue;
+            }
             float value = score(t, sc);
             if (value > m.score) {
                 if (!t.code.equals(m.code) && m.score > runnerUp) {
@@ -866,8 +1107,25 @@ public class BoardRecogniser {
     private static final int MIN_WINDOW = 24;
     private static final int MAX_WINDOW = CANON * 6;
 
-    /** Offsets (px) probed when the lattice is still approximate. */
-    public static final double[] COARSE_OFFSETS = {-6.0, -3.0, 0.0, 3.0, 6.0};
+    /**
+     * Offsets (px) probed when the lattice is still approximate. The grid is two pixels apart,
+     * not three: two same-colour glyphs can have their correlation peaks only a couple of pixels
+     * apart (measured, on the sandbox captures, a rook peaks at +2 px and its rival advisor at
+     * -2 px), and a three-pixel grid can step over the true, and clearly higher, peak. Two pixels
+     * is the finest that still keeps the coarse pass cheap.
+     */
+    public static final double[] COARSE_OFFSETS = {-6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0};
+
+    /**
+     * Offsets (px) for the bootstrap pass, run only when the first coarse pass found fewer than
+     * the ten anchors the refit needs. A capture rotated by a degree or so displaces the far
+     * ranks by roughly 0.15 of a step (about 18 px at the reference scale), well beyond
+     * {@link #COARSE_OFFSETS}; widening the grid once lets the refit start from a real rotation
+     * instead of failing outright. The step is three times the coarse one, so the two grids
+     * together are uniformly fine while the bootstrap stays cheap.
+     */
+    public static final double[] BOOTSTRAP_OFFSETS =
+            {-18.0, -12.0, -6.0, 0.0, 6.0, 12.0, 18.0};
 
     /** Offsets (px) probed once the lattice has been refitted. */
     public static final double[] FINE_OFFSETS = {-2.0, 0.0, 2.0};
@@ -902,4 +1160,13 @@ public class BoardRecogniser {
      * before the lattice could be refit.
      */
     private static final float SCORE_SLACK = 0.05f;
+
+    /**
+     * How much better (smaller RMS residual) the full affine lattice must fit the anchors than
+     * the axis-aligned four-parameter model before it is preferred. A value of 1.0 would always
+     * take the affine model, since it has two more degrees of freedom and can never fit worse;
+     * requiring a clear improvement keeps ordinary captures on the old, well-tested path and
+     * reserves the affine fit for a capture that is actually rotated or perspectively skewed.
+     */
+    private static final double AFFINE_GAIN = 0.80;
 }

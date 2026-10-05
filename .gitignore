@@ -39,3 +39,8 @@ __pycache__/
 # Scratch screenshots pulled off a device before they are promoted into
 # app/src/test/resources/val/ (see .opencode/skills/screenshot-regression).
 /screenshot/
+
+# The optional bulk capture corpus GameScreenshotsTest scans; not in the
+# repository (it is ~280 MB of real games). Red-at-top captures live under
+# images/2/. See README.
+/images/

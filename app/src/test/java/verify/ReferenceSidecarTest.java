@@ -92,10 +92,12 @@ public class ReferenceSidecarTest {
         assertTrue(String.join("\n", problems), problems.isEmpty());
     }
 
-    /** Every {@code val/*.txt}, sorted. */
+    /** Every {@code val/*.txt} that is a golden sidecar, sorted. */
     private static List<File> sidecars() {
         File[] files = Fixtures.valDir().listFiles(
-                f -> f.isFile() && f.getName().endsWith(".txt"));
+                f -> f.isFile() && f.getName().endsWith(".txt")
+                        // .actual.txt is what this test writes on a mismatch; never an input.
+                        && !f.getName().endsWith(".actual.txt"));
         List<File> out = new ArrayList<>();
         if (files != null) {
             out.addAll(Arrays.asList(files));

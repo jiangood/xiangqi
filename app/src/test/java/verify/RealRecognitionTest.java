@@ -283,6 +283,42 @@ public class RealRecognitionTest {
         }
     }
 
+    /**
+     * A capture that is rotated by a small angle, as a floating-window grab of a hand-held frame
+     * can be. The refit used to model only origin and per-axis step (four numbers), so a degree
+     * of rotation displaced the far ranks beyond the coarse search and the board came back short;
+     * the full affine refit plus the wide bootstrap pass now absorb it. Untouched captures keep
+     * the axis-aligned path, so this does not change the ordinary reading (see
+     * {@code referenceScreenshotReadsAsTheStartPosition}).
+     */
+    @Test
+    public void aSlightlyRotatedCaptureStillReads() {
+        Mat original = loadFrame();
+        try {
+            for (double deg : new double[]{0.5, 1.0, 1.5, 2.0}) {
+                Mat rotated = new Mat();
+                Mat m = Imgproc.getRotationMatrix2D(
+                        new Point(original.cols() / 2.0, original.rows() / 2.0), deg, 1.0);
+                Imgproc.warpAffine(original, rotated, m,
+                        new Size(original.cols(), original.rows()),
+                        Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE);
+                m.release();
+                BoardReading r;
+                try {
+                    r = rec().recognise(rotated, true, BoardGeometry.DEFAULT);
+                } finally {
+                    rotated.release();
+                }
+                assertIsStartPosition(r, "rotated " + deg + " deg");
+                System.out.println(String.format(
+                        "rotated %.1f deg -> %d pieces, confidence %.3f",
+                        deg, r.getPieceCount(), r.confidence));
+            }
+        } finally {
+            original.release();
+        }
+    }
+
     @BeforeClass
     public static void loadNativeLibrary() {
         Fixtures.loadNativeLibrary();

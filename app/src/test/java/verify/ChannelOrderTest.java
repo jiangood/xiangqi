@@ -11,6 +11,8 @@ import org.junit.Test;
 import org.opencv.core.Mat;
 import org.opencv.imgproc.Imgproc;
 
+import java.io.File;
+
 /**
  * Android hands the recogniser a 4-channel Mat whose bytes are RGBA; the templates are decoded
  * with {@code Imgcodecs.imdecode}, which yields BGR. The desktop tests only ever pass BGR, so
@@ -33,7 +35,8 @@ public class ChannelOrderTest {
 
     @Test
     public void anRgbaFrameReadsLikeABgrOne() {
-        for (Fixtures.Reference ref : Fixtures.references()) {
+        for (File f : Fixtures.imageFiles(Fixtures.valDir())) {
+            Fixtures.Reference ref = Fixtures.readCapture(f);
             Mat bgr = Fixtures.decode(ref.file);
             Mat rgba;
             try {
@@ -60,7 +63,7 @@ public class ChannelOrderTest {
      */
     @Test
     public void aFrameInTheWrongChannelOrderScoresFarWorse() {
-        Fixtures.Reference ref = Fixtures.references().get(0);
+        Fixtures.Reference ref = Fixtures.opening();
         Mat bgr = Fixtures.decode(ref.file);
         Mat right = new Mat();
         Mat wrong = new Mat();

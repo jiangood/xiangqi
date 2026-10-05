@@ -19,32 +19,20 @@ public class OpeningsAndEndgamesTest {
 
     /**
      * The start position is the one position with exact ground truth, so it gets an exact
-     * assertion rather than an invariant sweep.
+     * assertion rather than an invariant sweep. It is read from the reference opening capture
+     * directly, since a capture with a sidecar is covered by {@code ReferenceSidecarTest} and is
+     * therefore not part of the bulk {@code references()} scan.
      */
     @Test
     public void startPositionReadsExactly() {
         List<Fixtures.Reference> refs = Fixtures.references();
-        int startCount = 0;
-        for (Fixtures.Reference ref : refs) {
-            if (ref.isStartPosition()) {
-                startCount++;
-            }
-        }
-        System.out.println("references: " + refs.size() + ", of which the start position: " + startCount);
+        System.out.println("bulk references without sidecars: " + refs.size());
         for (Fixtures.Reference ref : refs) {
             System.out.println("  " + Fixtures.summary(ref));
         }
 
-        List<Fixtures.Reference> start = new ArrayList<>();
-        for (Fixtures.Reference ref : refs) {
-            if (ref.isStartPosition()) {
-                start.add(ref);
-            }
-        }
-        assertEquals("expected exactly one reference to read as the start position",
-                1, start.size());
-
-        Fixtures.Reference s = start.get(0);
+        Fixtures.Reference s = Fixtures.opening();
+        System.out.println("  " + Fixtures.summary(s));
         assertEquals(s.name() + ": piece count", 32, s.pieceCount());
         assertEquals(s.name() + ": FEN", Fixtures.START_BOARD, s.board());
         assertEquals(s.name() + ": every square visited", 90, s.reading.cells.size());

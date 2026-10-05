@@ -73,26 +73,59 @@ public final class BoardValidator {
     }
 
     /**
-     * The same reading, with the orientation chosen so the confined pieces land on their own
-     * side of the board.
+     * The same reading, with the orientation chosen so the pieces land on their own side of the
+     * board.
      *
      * <p>Which end of a capture is red is not something the user should have to declare: the
-     * pieces say it. A general and its advisors never leave their palace and an elephant never
-     * crosses the river, and mirroring a position always drags one general into the opponent's
-     * palace, so at most one of the two readings describes a position that can occur in a game.
+     * pieces say it. A general never leaves its own palace, and mirroring a position always
+     * drags the general into the opponent's palace, so at most one of the two readings can be a
+     * real game.
+     *
+     * <p>Only the two generals decide this. Advisors and elephants are also confined, but they
+     * are also the pieces most prone to a same-colour glyph misread (an advisor and a rook look
+     * alike), and letting one such misread into the orientation rule turns a single wrong square
+     * into a whole flipped board. A general is the one piece per side that is unique, sharply
+     * drawn, and pinned to the palace, so it is the safest thing to orient by. If the generals
+     * cannot decide it (one missing, or both legitimately home), the reading is left untouched
+     * rather than guessed.
      *
      * <p>Flipping here only changes how rows map onto the engine's ranks, never which squares
      * were read, so it costs nothing and cannot introduce a new misread.
-     *
-     * <p>If both orientations pass, or neither does, the reading is returned untouched: the
-     * caller's setting stands, and whichever of those it is, this is not the thing to report.
      */
     public static BoardReading oriented(BoardReading reading) {
-        if (homeRanksHold(reading.toFen())) {
+        if (orientationByGenerals(reading.toFen())) {
             return reading;
         }
         BoardReading flipped = reading.withFlipped(!reading.flipped);
-        return homeRanksHold(flipped.toFen()) ? flipped : reading;
+        return orientationByGenerals(flipped.toFen()) ? flipped : reading;
+    }
+
+    /**
+     * Whether the generals are on the side the current rank order claims: red's general in ranks
+     * 7-9, black's in ranks 0-2. Returns true when the position gives no reason to doubt it —
+     * either both generals are home, or neither general was read at all — so that a caller only
+     * flips on positive evidence, never on the absence of it.
+     */
+    public static boolean orientationByGenerals(String fen) {
+        String[] ranks = fen.split(" ")[0].split("/");
+        if (ranks.length != 10) {
+            return false;
+        }
+        boolean redOutOfPlace = false;
+        boolean blackOutOfPlace = false;
+        for (int i = 0; i < ranks.length; i++) {
+            for (int j = 0; j < ranks[i].length(); j++) {
+                char c = ranks[i].charAt(j);
+                if (c == 'K' && i < 7) {
+                    redOutOfPlace = true;      // red general outside its palace (ranks 7-9)
+                } else if (c == 'k' && i > 2) {
+                    blackOutOfPlace = true;    // black general outside its palace (ranks 0-2)
+                }
+            }
+        }
+        // Any general on the wrong side is positive evidence the rank order is inverted. With
+        // both home (or neither present) there is nothing to go on, so the caller's order stands.
+        return !(redOutOfPlace || blackOutOfPlace);
     }
 
     /**

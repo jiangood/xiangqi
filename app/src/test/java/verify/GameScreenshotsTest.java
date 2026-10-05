@@ -26,7 +26,7 @@ public class GameScreenshotsTest {
                 ? Fixtures.imagesDir()
                 : new java.io.File(Fixtures.imagesDir(), sub);
         assumeTrue("no capture corpus at " + dir.getPath(), dir.isDirectory());
-        java.util.List<java.io.File> shots = Fixtures.filesEndingWith(dir, ".jpg");
+        java.util.List<java.io.File> shots = Fixtures.imageFiles(dir);
         assumeTrue("no captures under " + dir.getPath(), !shots.isEmpty());
         return shots;
     }
