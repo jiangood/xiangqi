@@ -90,7 +90,7 @@ public class EngineRecommendationTest {
             pos.makeMove(pos.legalMoves()[0]);
             fens.add(pos.fen());
         }
-        for (String name : new String[]{"开局.jpg", "start_red_at_top.png"}) {
+        for (String name : new String[]{"开局.jpg", "start_red_at_top.png", "05.jpg"}) {
             File image = new File(Fixtures.valDir(), name);
             if (image.isFile()) {
                 fens.add(productionFen(image));
