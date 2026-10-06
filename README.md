@@ -164,6 +164,8 @@
 
 **1.0.19**：把「按提示走法无法走」的那张真机截图收进验证集，作为一条端到端回归。`val/05.jpg` + 侧车 `val/05.txt` 是新截的一局（红方在下、14 子）：识别置信度 0.905、无低置信格，桌面 BGR 与 Android RGBA 两种通道顺序读出的盘面逐格一致，`ReferenceSidecarTest` 覆盖它；同时把它并进 `EngineRecommendationTest`，要求桌面 Pikafish 对该局面给出的推荐着法必须落在 `legalMoves()` 内（本机实测为「傌五进三」，合法）。这张图本身识别无误、推荐着法可走，所以那次「无法走」更可能是**行棋方**不对：App 按「屏幕下方的一方为行棋方」作答，若对局当时不是该方走子（例如对手正在走、或对局显示的是红方在下而你执黑），提示就会是对方/另一方的着法。要定到具体一手，请用那次记录的 `diag_<时间戳>.txt`（悬浮窗「查看记录」里也有同一帧与引擎原始回包）。
 
+**1.0.20**：按「无法走会不会是读了旧帧」这条线查了一遍悬浮窗取帧逻辑，修掉一个真空档。`CaptureService` 只在点按钮时调 `ImageReader.acquireLatestImage()`，而两次点击之间没人消费缓冲：一屏静止帧把 3 个缓冲填满后，生产端再没有空闲缓冲，后面的新帧就被丢掉，于是下一次点「支招」拿到的可能是几秒前那一帧——上一步之前的盘面，引擎照着它给建议，玩家在新盘面上当然走不了（例如马腿那时还没被挡住）。现在取帧前先把队列里那一帧腾出去，让生产端把**当前**画面合成进空出的缓冲再取；只有屏幕确实不重绘时才退回旧帧。另一半也核过了：引擎报错或返回空时不会留旧走法——`CaptureService.runPipeline`（`analysis == null` 也会先经 `analyseWithRestart` 弹提示）与 `ShotActivity.show` 都会用提示文本整条**覆盖**上一条推荐，`OverlayController.showAdvice` 在 `best` 为空时也显示「引擎没有给出走法」，`Advisor.getLastAnalysis()` 已经没有任何读取方。这一版没有真机帧可比对，取帧那条是逻辑上的确定修复；下次再遇到同样现象，diag 里的那一帧就是判据。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。

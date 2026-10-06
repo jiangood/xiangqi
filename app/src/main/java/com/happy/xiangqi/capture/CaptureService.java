@@ -360,8 +360,23 @@ public class CaptureService extends Service {
         return BoardValidator.validate(r);
     }
 
-    /** Acquire one image and convert to a bitmap. */
+    /**
+     * Acquire one image and convert it to a bitmap.
+     *
+     * <p>The reader is only touched when the user taps a button, so while the app sits on a
+     * position the producer fills its buffers with whatever was on the display when the queue
+     * last filled; frames after that have nowhere to go and are dropped. Reading straight away
+     * would hand back one of those older frames — a board from before the latest move, which the
+     * engine then answers for and the player cannot play. Take the queued frame out of the way so
+     * the producer can composite the screen as it is now, wait for that fresh frame, and keep the
+     * old one only as a fallback for a screen that really is not repainting.
+     */
     private Bitmap grabOnce(ImageReader reader) {
+        Image stale = null;
+        try {
+            stale = reader.acquireLatestImage();
+        } catch (Exception ignored) {
+        }
         for (int attempt = 0; attempt < 12; attempt++) {
             Image image = null;
             try {
@@ -369,6 +384,9 @@ public class CaptureService extends Service {
             } catch (Exception ignored) {
             }
             if (image != null) {
+                if (stale != null) {
+                    stale.close();
+                }
                 try {
                     return BitmapConverter.toBitmap(image);
                 } finally {
@@ -379,7 +397,14 @@ public class CaptureService extends Service {
                 Thread.sleep(25);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return null;
+                break;
+            }
+        }
+        if (stale != null) {
+            try {
+                return BitmapConverter.toBitmap(stale);
+            } finally {
+                stale.close();
             }
         }
         return null;
