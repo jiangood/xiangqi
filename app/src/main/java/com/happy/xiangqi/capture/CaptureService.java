@@ -59,9 +59,8 @@ public class CaptureService extends Service {
     private static final String TAG = "CaptureService";
     private static final String CHANNEL_ID = "capture";
     private static final int NOTIFICATION_ID = 4711;
-    private static final int DEFAULT_THREADS = 2;
-    /** Ask the engine for the best move plus one alternative, shown under the floating button. */
-    private static final int MULTI_PV = 2;
+    /** Ask the engine for the single best move; deeper than MultiPV 2 within the same think time. */
+    private static final int MULTI_PV = 1;
 
     public static final String ACTION_START = "com.happy.xiangqi.START_CAPTURE";
     public static final String ACTION_STOP = "com.happy.xiangqi.STOP_CAPTURE";
@@ -191,7 +190,7 @@ public class CaptureService extends Service {
     private PikafishEngine startEngine() {
         PikafishEngine e = new PikafishEngine(this);
         int configured = Advisor.getSettings().getEngineThreads();
-        e.start(configured > 0 ? configured : DEFAULT_THREADS);
+        e.start(configured > 0 ? configured : PikafishEngine.defaultThreads());
         return e;
     }
 

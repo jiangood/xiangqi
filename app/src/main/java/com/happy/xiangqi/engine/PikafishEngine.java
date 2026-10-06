@@ -130,6 +130,7 @@ public class PikafishEngine {
 
             command("setoption name Threads value " + threads);
             command("setoption name Hash value " + hashMb);
+            command("setoption name NumaPolicy value none");
             command("isready");
             boolean sawReadyok = false;
             while (true) {
@@ -576,6 +577,6 @@ public class PikafishEngine {
         if (n <= 4) {
             return 2;
         }
-        return Math.min(n - 1, 4);
+        return Math.min(n - 2, 8);
     }
 }
