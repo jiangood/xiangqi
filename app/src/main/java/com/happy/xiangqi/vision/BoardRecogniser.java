@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Recognises the 9x10 board in a screenshot with OpenCV template matching.
@@ -54,10 +55,15 @@ import java.util.concurrent.Future;
  */
 public class BoardRecogniser {
 
-    /** A template with its masked mean already removed, so scoring is one pass. */
+    /** A template with its masked mean removed and folded into packed, weighted form. */
     private static final class Tpl {
         final String code;
         final String name;
+        /**
+         * The template's masked, mean-centred pixels, packed one after another and premultiplied
+         * by sqrt(mask weight) (three floats per masked pixel). Scoring is then a plain dot
+         * product against {@link Scratch#centred}, with no mask indirection in the hot loop.
+         */
         final float[] centred;
         final float norm;
 
@@ -94,20 +100,46 @@ public class BoardRecogniser {
     // mask: indices of the pixels inside the central disc
     private int[] maskIdx = new int[0];
     private float[] maskWeights = new float[0];
+    private float[] maskSqrtWeights = new float[0];
     private float maskWeightSum = 1f;
+    /** Number of masked pixels that survive the mask's 0.01 cutoff. */
+    private int maskPixels = 0;
 
     /**
      * Per-thread scratch. Reading a board scores all 90 intersections independently, so the
-     * ranks are spread over a small pool and every worker needs its own crop window, pixel
+     * squares are spread over a small pool and every worker needs its own crop window, pixel
      * buffer and centred-crop buffer.
      */
     private static final class Scratch {
         final Mat window = new Mat();
         final Mat shrunk = new Mat();
+        final Mat contrastMat = new Mat();
+        final Rect rect = new Rect();
         final byte[] pix = new byte[CANON * CANON * 3];
+        /** Reused staging buffer for {@link Mat#get}: one 96x96 BGRA read per offset. */
+        final byte[] raw = new byte[CANON * CANON * 4];
+        final byte[] contrastBytes = new byte[CANON * CANON * 4];
+
         /**
-         * The current crop with the masked mean subtracted, filled by {@link #prepareCrop} once
-         * per offset. Recomputing it for every template was the hottest redundant work.
+         * The padded source window, resized once per square. All the offsets a pass probes are
+         * read out of {@link #patchRaw} in Java, so the expensive crop/resize/read cycle happens
+         * once per square instead of once per offset.
+         */
+        final Mat patchSmall = new Mat();
+        byte[] patchRaw = new byte[(CANON + 2 * 18) * (CANON + 2 * 18) * 4];
+        int patchW;
+        int patchH;
+        int patchSrcX;
+        int patchSrcY;
+        double canonPerSourceX;
+        double canonPerSourceY;
+        boolean patchUsable;
+        /**
+         * The current crop with the masked mean subtracted, packed the same way as
+         * {@link Tpl#centred} and filled by {@link #prepareCrop} once per offset. Recomputing it
+         * for every template was the hottest redundant work. Only the first
+         * {@code maskPixels * 3} entries are used; the array is sized for the full square so a
+         * worker never has to reallocate.
          */
         final float[] centred = new float[CANON * CANON * 3];
         float da;
@@ -119,20 +151,20 @@ public class BoardRecogniser {
             new java.util.concurrent.atomic.AtomicInteger();
 
     /**
-     * Ranks are independent, so the heavy per-square search runs on this shared pool. Null on a
-     * single-core device, where threading would only add overhead. Shared across recogniser
+     * Squares are independent, so the heavy per-square search runs on this shared pool. Null on
+     * a single-core device, where threading would only add overhead. Shared across recogniser
      * instances: building a recogniser is cheap, a pool is not, and every worker gets its own
      * {@link Scratch} through {@link #SCRATCH}.
      */
+    private static final int WORKERS =
+            Math.max(1, Math.min(10, Runtime.getRuntime().availableProcessors()));
     private static final ExecutorService POOL = createPool();
 
     private static ExecutorService createPool() {
-        int cores = Runtime.getRuntime().availableProcessors();
-        int workers = Math.max(1, Math.min(10, cores));
-        if (workers <= 1) {
+        if (WORKERS <= 1) {
             return null;
         }
-        return Executors.newFixedThreadPool(workers, r -> {
+        return Executors.newFixedThreadPool(WORKERS, r -> {
             Thread t = new Thread(r, "xiangqi-recognise");
             t.setDaemon(true);
             return t;
@@ -174,7 +206,7 @@ public class BoardRecogniser {
                                     + CANON + "x" + CANON);
                 }
                 Mat canon = new Mat();
-                Imgproc.resize(src, canon, new Size(CANON, CANON));
+                Imgproc.resize(src, canon, CANON_SIZE);
                 list.add(prepare(code, name, readRaw(canon)));
                 canon.release();
                 src.release();
@@ -209,22 +241,22 @@ public class BoardRecogniser {
             mb += maskWeights[i] * (data[p * 3] + data[p * 3 + 1] + data[p * 3 + 2]);
         }
         mb /= maskWeightSum * 3f;
-        float[] centred = new float[CANON * CANON * 3];
-        for (int k = 0; k < CANON * CANON; k++) {
-            for (int c = 0; c < 3; c++) {
-                centred[k * 3 + c] = data[k * 3 + c] - mb;
-            }
-        }
+        float[] packed = new float[maskPixels * 3];
         float sumSq = 0f;
+        int o = 0;
         for (int i = 0; i < maskIdx.length; i++) {
             int p = maskIdx[i];
-            float w = maskWeights[i];
-            float b = centred[p * 3];
-            float g = centred[p * 3 + 1];
-            float r = centred[p * 3 + 2];
-            sumSq += w * (b * b + g * g + r * r);
+            float sw = maskSqrtWeights[i];
+            float b = (data[p * 3] - mb) * sw;
+            float g = (data[p * 3 + 1] - mb) * sw;
+            float r = (data[p * 3 + 2] - mb) * sw;
+            packed[o++] = b;
+            packed[o++] = g;
+            packed[o++] = r;
+            sumSq += b * b + g * g + r * r;
         }
-        return new Tpl(code, name, centred, (float) Math.sqrt(sumSq) + 1e-6f);
+        // sumSq already carries the weight, because both factors were scaled by sqrt(weight).
+        return new Tpl(code, name, packed, (float) Math.sqrt(sumSq) + 1e-6f);
     }
 
     private float[] readRaw(Mat m) {
@@ -306,10 +338,13 @@ public class BoardRecogniser {
         }
         maskIdx = new int[idx.size()];
         maskWeights = new float[wts.size()];
+        maskSqrtWeights = new float[wts.size()];
         for (int i = 0; i < idx.size(); i++) {
             maskIdx[i] = idx.get(i);
             maskWeights[i] = wts.get(i);
+            maskSqrtWeights[i] = (float) Math.sqrt(wts.get(i));
         }
+        maskPixels = idx.size();
         maskWeightSum = Math.max(total, 1e-6f);
     }
 
@@ -668,17 +703,26 @@ public class BoardRecogniser {
         if (POOL == null) {
             Scratch sc = SCRATCH.get();
             for (int rank = 0; rank < 10; rank++) {
-                readRank(src, lat, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
-                        rank, cells, sc, widenUncertain);
+                for (int file = 0; file < 9; file++) {
+                    readCell(src, lat, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
+                            rank, file, cells, sc, widenUncertain);
+                }
             }
         } else {
-            // The ranks are independent, so hand them out and put the results back by index.
-            List<Callable<Void>> tasks = new ArrayList<>(10);
-            for (int rank = 0; rank < 10; rank++) {
-                final int r = rank;
+            // Squares are independent, so hand them out one at a time. Partitioning by rank put
+            // an opening's whole back rank (nine pieces) in one task while half the ranks held
+            // nothing, which left most of the pool idle; a shared counter keeps every worker
+            // busy until the board is done.
+            final AtomicInteger next = new AtomicInteger();
+            List<Callable<Void>> tasks = new ArrayList<>(WORKERS);
+            for (int k = 0; k < WORKERS; k++) {
                 tasks.add(() -> {
-                    readRank(src, lat, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
-                            r, cells, SCRATCH.get(), widenUncertain);
+                    Scratch sc = SCRATCH.get();
+                    int i;
+                    while ((i = next.getAndIncrement()) < 90) {
+                        readCell(src, lat, set, offsets, winW, winH, offsetScaleX, offsetScaleY,
+                                i / 9, i % 9, cells, sc, widenUncertain);
+                    }
                     return null;
                 });
             }
@@ -698,67 +742,71 @@ public class BoardRecogniser {
         return Math.hypot(lat.a2, lat.b2);
     }
 
-    /** Read one rank (9 intersections) into {@code cells[rank * 9 + file]}. */
-    private void readRank(Mat src, Lattice lat, List<Tpl> set, double[] offsets,
+    /** Read one intersection into {@code cells[rank * 9 + file]}. */
+    private void readCell(Mat src, Lattice lat, List<Tpl> set, double[] offsets,
                           int winW, int winH, double offsetScaleX, double offsetScaleY,
-                          int rank, CellReading[] cells, Scratch sc, boolean widenUncertain) {
+                          int rank, int file, CellReading[] cells, Scratch sc,
+                          boolean widenUncertain) {
         // An advisor is physically impossible in the middle four ranks, whichever way up the
         // board is; see classify(). Excluding the advisor templates there stops a rook from being
         // read as one. The rank is fixed for the whole call, so the flag is too.
         boolean allowShi = rank < 3 || rank > 6;
-        for (int file = 0; file < 9; file++) {
-            double cx = lat.x(file, rank);
-            double cy = lat.y(file, rank);
-            int x0 = (int) Math.round(cx - winW / 2.0);
-            int y0 = (int) Math.round(cy - winH / 2.0);
+        double cx = lat.x(file, rank);
+        double cy = lat.y(file, rank);
+        int x0 = (int) Math.round(cx - winW / 2.0);
+        int y0 = (int) Math.round(cy - winH / 2.0);
 
-            if (contrast(src, x0, y0, winW, winH) < contrastThreshold) {
-                cells[rank * 9 + file] = new CellReading(file, rank, null, -1f, 0f,
-                        (float) cx, (float) cy, 0f, 0f);
-                continue;
-            }
-
-            OffsetHit hit = searchOffsets(src, x0, y0, winW, winH, offsetScaleX, offsetScaleY,
-                    offsets, set, allowShi, file, rank, sc);
-            // The narrow post-refit grid can step over the true peak of a same-colour rival
-            // glyph. A character that is not centred in its sprite, or a residual rotation the
-            // lattice could not absorb, puts the winner a few pixels from the refitted point;
-            // probing only +/-2 px then samples a rival's slope and settles on the wrong piece
-            // even though the right one dominates a pixel or two away. When the narrow search
-            // lands in the slack band -- accepted only because SCORE_SLACK covers it -- re-probe
-            // the wide grid and keep the better alignment. This is restricted to the slack band,
-            // so an empty square (which tops out well below it) can never be promoted to a
-            // piece; widening can change which glyph and offset win, never whether there is one.
-            if (widenUncertain
-                    && hit.code != null
-                    && hit.score >= presenceThreshold - SCORE_SLACK
-                    && hit.score < WIDE_REPROBE_SCORE) {
-                OffsetHit wide = searchOffsets(src, x0, y0, winW, winH, offsetScaleX,
-                        offsetScaleY, COARSE_OFFSETS, set, allowShi, file, rank, sc);
-                if (wide.score > hit.score) {
-                    hit = wide;
-                }
-            }
-
-            // A score just below the bar is still a piece when the classification is
-            // settled: see SCORE_SLACK. Bare board tops out around 0.54, so the slack never
-            // reaches background; it only keeps a real piece the search sampled off its peak.
-            boolean occupied = hit.code != null
-                    && (hit.score >= presenceThreshold
-                        || (hit.score >= presenceThreshold - SCORE_SLACK
-                            && hit.margin >= marginThreshold));
-            cells[rank * 9 + file] = new CellReading(
-                    file,
-                    rank,
-                    occupied ? hit.code : null,
-                    occupied ? hit.score : -hit.score,
-                    occupied ? hit.margin : 0f,
-                    occupied ? (float) (cx + hit.dx) : (float) cx,
-                    occupied ? (float) (cy + hit.dy) : (float) cy,
-                    occupied ? (float) hit.dx : 0f,
-                    occupied ? (float) hit.dy : 0f
-            );
+        if (contrast(src, x0, y0, winW, winH, sc) < contrastThreshold) {
+            cells[rank * 9 + file] = new CellReading(file, rank, null, -1f, 0f,
+                    (float) cx, (float) cy, 0f, 0f);
+            return;
         }
+
+        double maxOffset = widenUncertain
+                ? Math.max(maxAbs(offsets), maxAbs(COARSE_OFFSETS))
+                : maxAbs(offsets);
+        sc.patchUsable = preparePatch(src, x0, y0, winW, winH, offsetScaleX, offsetScaleY,
+                maxOffset, sc);
+        OffsetHit hit = searchOffsets(src, x0, y0, winW, winH, offsetScaleX, offsetScaleY,
+                offsets, set, allowShi, file, rank, sc);
+        // The narrow post-refit grid can step over the true peak of a same-colour rival
+        // glyph. A character that is not centred in its sprite, or a residual rotation the
+        // lattice could not absorb, puts the winner a few pixels from the refitted point;
+        // probing only +/-2 px then samples a rival's slope and settles on the wrong piece
+        // even though the right one dominates a pixel or two away. When the narrow search
+        // lands in the slack band -- accepted only because SCORE_SLACK covers it -- re-probe
+        // the wide grid and keep the better alignment. This is restricted to the slack band,
+        // so an empty square (which tops out well below it) can never be promoted to a
+        // piece; widening can change which glyph and offset win, never whether there is one.
+        if (widenUncertain
+                && hit.code != null
+                && hit.score >= presenceThreshold - SCORE_SLACK
+                && hit.score < WIDE_REPROBE_SCORE) {
+            OffsetHit wide = searchOffsets(src, x0, y0, winW, winH, offsetScaleX,
+                    offsetScaleY, COARSE_OFFSETS, set, allowShi, file, rank, sc);
+            if (wide.score > hit.score) {
+                hit = wide;
+            }
+        }
+
+        // A score just below the bar is still a piece when the classification is
+        // settled: see SCORE_SLACK. Bare board tops out around 0.54, so the slack never
+        // reaches background; it only keeps a real piece the search sampled off its peak.
+        boolean occupied = hit.code != null
+                && (hit.score >= presenceThreshold
+                    || (hit.score >= presenceThreshold - SCORE_SLACK
+                        && hit.margin >= marginThreshold));
+        cells[rank * 9 + file] = new CellReading(
+                file,
+                rank,
+                occupied ? hit.code : null,
+                occupied ? hit.score : -hit.score,
+                occupied ? hit.margin : 0f,
+                occupied ? (float) (cx + hit.dx) : (float) cx,
+                occupied ? (float) (cy + hit.dy) : (float) cy,
+                occupied ? (float) hit.dx : 0f,
+                occupied ? (float) hit.dy : 0f
+        );
     }
 
     /**
@@ -778,11 +826,25 @@ public class BoardRecogniser {
             for (double dx : offsets) {
                 int sx = (int) (x0 + dx * offsetScaleX);
                 int sy = (int) (y0 + dy * offsetScaleY);
-                if (!copyWindow(src, sx, sy, winW, winH, win)) {
+                boolean cropped;
+                if (sc.patchUsable) {
+                    int ox = (int) Math.round((sx - sc.patchSrcX) * sc.canonPerSourceX);
+                    int oy = (int) Math.round((sy - sc.patchSrcY) * sc.canonPerSourceY);
+                    cropped = ox >= 0 && oy >= 0
+                            && ox + CANON <= sc.patchW && oy + CANON <= sc.patchH;
+                    if (cropped) {
+                        copyPatchCrop(sc, ox, oy);
+                    }
+                } else {
+                    cropped = copyWindow(src, sx, sy, winW, winH, win);
+                    if (cropped) {
+                        Imgproc.resize(win, small, CANON_SIZE);
+                        readPixels(small, sc);
+                    }
+                }
+                if (!cropped) {
                     continue;
                 }
-                Imgproc.resize(win, small, new Size(CANON, CANON));
-                readPixels(small, sc);
                 // Best template, plus the best template of a *different* piece type: the
                 // gap between the two is what says whether the class is settled.
                 Match m = classify(set, sc, allowShi);
@@ -790,7 +852,7 @@ public class BoardRecogniser {
                     System.out.println(String.format(
                             "    cell 4/8 off(%.0f,%.0f) win=%s %.3f margin %.3f (win=%dx%d at %d,%d)",
                             dx, dy, m.code, m.score, m.margin, winW, winH, sx, sy));
-                    if (dx == 2.0 && dy == 0.0) {
+                    if (!sc.patchUsable && dx == 2.0 && dy == 0.0) {
                         int n = DEBUG_N.incrementAndGet();
                         org.opencv.imgcodecs.Imgcodecs.imwrite(
                                 "app/src/test/resources/val/_dbg_win_" + n + ".png", win);
@@ -808,6 +870,79 @@ public class BoardRecogniser {
             }
         }
         return best;
+    }
+
+    /**
+     * Crop the padded cell window once and resize it once, so every offset of the search can be
+     * read out of {@link Scratch#patchRaw} without another OpenCV call. The patch covers the
+     * lattice point plus {@code maxOffset} reference pixels in each direction, which is exactly
+     * the range the offset grid probes. Returns false when the padded window does not fit the
+     * frame; the caller then falls back to cropping per offset.
+     */
+    private boolean preparePatch(Mat src, int x0, int y0, int winW, int winH,
+                                 double offsetScaleX, double offsetScaleY,
+                                 double maxOffset, Scratch sc) {
+        if (maxOffset < 1.0) {
+            return false;
+        }
+        int padX = (int) Math.ceil(maxOffset * offsetScaleX);
+        int padY = (int) Math.ceil(maxOffset * offsetScaleY);
+        int pw = winW + 2 * padX;
+        int ph = winH + 2 * padY;
+        int sw = src.cols();
+        int sh = src.rows();
+        if (sw < pw || sh < ph) {
+            return false;
+        }
+        int pad = (int) Math.round(maxOffset);
+        int cw = CANON + 2 * pad;
+        int chh = CANON + 2 * pad;
+        int rawLen = cw * chh * 4;
+        if (sc.patchRaw.length != rawLen) {
+            sc.patchRaw = new byte[rawLen];
+        }
+        int sx = Math.min(Math.max(x0 - padX, 0), sw - pw);
+        int sy = Math.min(Math.max(y0 - padY, 0), sh - ph);
+        sc.rect.x = sx;
+        sc.rect.y = sy;
+        sc.rect.width = pw;
+        sc.rect.height = ph;
+        Mat sub = src.submat(sc.rect);
+        Imgproc.resize(sub, sc.patchSmall, new Size(cw, chh));
+        sub.release();
+        sc.patchSmall.get(0, 0, sc.patchRaw);
+        sc.patchW = cw;
+        sc.patchH = chh;
+        sc.patchSrcX = sx;
+        sc.patchSrcY = sy;
+        sc.canonPerSourceX = cw / (double) pw;
+        sc.canonPerSourceY = chh / (double) ph;
+        return true;
+    }
+
+    /** Copy the 96x96 canonical crop at (ox, oy) out of the prepared patch, BGR packed. */
+    private static void copyPatchCrop(Scratch sc, int ox, int oy) {
+        byte[] raw = sc.patchRaw;
+        int stride = sc.patchW * 4;
+        byte[] p = sc.pix;
+        int o = 0;
+        for (int y = 0; y < CANON; y++) {
+            int r = (oy + y) * stride + ox * 4;
+            for (int x = 0; x < CANON; x++) {
+                p[o++] = raw[r];
+                p[o++] = raw[r + 1];
+                p[o++] = raw[r + 2];
+                r += 4;
+            }
+        }
+    }
+
+    private static double maxAbs(double[] values) {
+        double max = 0.0;
+        for (double v : values) {
+            max = Math.max(max, Math.abs(v));
+        }
+        return max;
     }
 
     /** The best alignment found by {@link #searchOffsets}. */
@@ -858,6 +993,7 @@ public class BoardRecogniser {
         // probe but stayed empty. On a board with nothing held this list is empty, or holds
         // the one intersection a strong background happens to light up.
         List<Integer> todo = new ArrayList<>();
+        Scratch mainScratch = SCRATCH.get();
         for (int i = 0; i < cells.size(); i++) {
             CellReading cell = cells.get(i);
             if (cell.code != null) {
@@ -866,7 +1002,8 @@ public class BoardRecogniser {
             double cx = g.centreX(cell.file);
             double cy = g.centreY(cell.rank);
             if (contrast(src, (int) Math.round(cx - baseW / 2.0),
-                    (int) Math.round(cy - baseH / 2.0), baseW, baseH) < contrastThreshold) {
+                    (int) Math.round(cy - baseH / 2.0), baseW, baseH, mainScratch)
+                    < contrastThreshold) {
                 continue;
             }
             todo.add(i);
@@ -956,7 +1093,7 @@ public class BoardRecogniser {
         if (!copyWindow(src, sx, sy, w, h, sc.window)) {
             return null;
         }
-        Imgproc.resize(sc.window, sc.shrunk, new Size(CANON, CANON));
+        Imgproc.resize(sc.window, sc.shrunk, CANON_SIZE);
         readPixels(sc.shrunk, sc);
         return classify(templates, sc);
     }
@@ -1018,7 +1155,7 @@ public class BoardRecogniser {
     private void prepareCrop(Scratch sc) {
         byte[] p = sc.pix;
         float mb = 0f;
-        for (int i = 0; i < maskIdx.length; i++) {
+        for (int i = 0; i < maskPixels; i++) {
             int k = maskIdx[i];
             float w = maskWeights[i];
             mb += w * ((p[k * 3] & 0xFF) + (p[k * 3 + 1] & 0xFF) + (p[k * 3 + 2] & 0xFF));
@@ -1026,16 +1163,17 @@ public class BoardRecogniser {
         mb /= maskWeightSum * 3f;
         float da = 0f;
         float[] c = sc.centred;
-        for (int i = 0; i < maskIdx.length; i++) {
+        int o = 0;
+        for (int i = 0; i < maskPixels; i++) {
             int k = maskIdx[i];
-            float w = maskWeights[i];
-            float ab = (p[k * 3] & 0xFF) - mb;
-            float ag = (p[k * 3 + 1] & 0xFF) - mb;
-            float ar = (p[k * 3 + 2] & 0xFF) - mb;
-            c[k * 3] = ab;
-            c[k * 3 + 1] = ag;
-            c[k * 3 + 2] = ar;
-            da += w * (ab * ab + ag * ag + ar * ar);
+            float sw = maskSqrtWeights[i];
+            float ab = ((p[k * 3] & 0xFF) - mb) * sw;
+            float ag = ((p[k * 3 + 1] & 0xFF) - mb) * sw;
+            float ar = ((p[k * 3 + 2] & 0xFF) - mb) * sw;
+            c[o++] = ab;
+            c[o++] = ag;
+            c[o++] = ar;
+            da += ab * ab + ag * ag + ar * ar;
         }
         sc.da = da;
     }
@@ -1059,7 +1197,10 @@ public class BoardRecogniser {
 
     private void readPixels(Mat m, Scratch sc) {
         int ch = m.channels();
-        byte[] buf = new byte[CANON * CANON * ch];
+        byte[] buf = sc.raw;
+        if (buf.length != CANON * CANON * ch) {
+            buf = new byte[CANON * CANON * ch];
+        }
         m.get(0, 0, buf);
         byte[] p = sc.pix;
         int o = 0;
@@ -1071,7 +1212,7 @@ public class BoardRecogniser {
     }
 
     /** Mean absolute contrast inside the central disc; high for a piece, low for bare board. */
-    private float contrast(Mat src, int x0, int y0, int winW, int winH) {
+    private float contrast(Mat src, int x0, int y0, int winW, int winH, Scratch sc) {
         int sw = src.cols();
         int sh = src.rows();
         int sx = Math.min(Math.max(x0, 0), Math.max(sw - winW, 0));
@@ -1081,27 +1222,33 @@ public class BoardRecogniser {
         if (w <= 0 || h <= 0) {
             return 0f;
         }
-        Mat sub = src.submat(new Rect(sx, sy, w, h));
-        Mat tmp = new Mat();
-        Imgproc.resize(sub, tmp, new Size(CANON, CANON));
+        sc.rect.x = sx;
+        sc.rect.y = sy;
+        sc.rect.width = w;
+        sc.rect.height = h;
+        Mat sub = src.submat(sc.rect);
+        Mat tmp = sc.contrastMat;
+        Imgproc.resize(sub, tmp, CANON_SIZE);
         int ch = tmp.channels();
-        byte[] buf = new byte[CANON * CANON * ch];
+        byte[] buf = sc.contrastBytes;
+        if (buf.length != CANON * CANON * ch) {
+            buf = new byte[CANON * CANON * ch];
+        }
         tmp.get(0, 0, buf);
         float acc = 0f;
         for (int c = 0; c < 3; c++) {
             float mean = 0f;
-            for (int i = 0; i < maskIdx.length; i++) {
+            for (int i = 0; i < maskPixels; i++) {
                 mean += maskWeights[i] * (buf[maskIdx[i] * ch + c] & 0xFF);
             }
             mean /= maskWeightSum;
             float sq = 0f;
-            for (int i = 0; i < maskIdx.length; i++) {
+            for (int i = 0; i < maskPixels; i++) {
                 float d = (buf[maskIdx[i] * ch + c] & 0xFF) - mean;
                 sq += maskWeights[i] * d * d;
             }
             acc += (float) Math.sqrt(sq / maskWeightSum);
         }
-        tmp.release();
         sub.release();
         return acc / 3f;
     }
@@ -1109,14 +1256,27 @@ public class BoardRecogniser {
     /** Masked NCC of the prepared crop against one template. */
     private float score(Tpl t, Scratch sc) {
         float[] c = sc.centred;
-        float num = 0f;
-        for (int i = 0; i < maskIdx.length; i++) {
-            int p = maskIdx[i];
-            float w = maskWeights[i];
-            num += w * (c[p * 3] * t.centred[p * 3]
-                    + c[p * 3 + 1] * t.centred[p * 3 + 1]
-                    + c[p * 3 + 2] * t.centred[p * 3 + 2]);
+        float[] d = t.centred;
+        // Contiguous, weight-folded dot product. Four partial sums break the serial dependency
+        // chain on a single accumulator: one FMA has ~4-cycle latency, so a plain
+        // `sum += a[i]*b[i]` loop runs at a quarter of the core's throughput. The mask's sparse
+        // indices are gone from the inner path, so the compiler can keep the loads pipelined.
+        int n = d.length;
+        int i = 0;
+        float s0 = 0f;
+        float s1 = 0f;
+        float s2 = 0f;
+        float s3 = 0f;
+        for (; i + 3 < n; i += 4) {
+            s0 += c[i] * d[i];
+            s1 += c[i + 1] * d[i + 1];
+            s2 += c[i + 2] * d[i + 2];
+            s3 += c[i + 3] * d[i + 3];
         }
+        for (; i < n; i++) {
+            s0 += c[i] * d[i];
+        }
+        float num = (s0 + s1) + (s2 + s3);
         float den = (float) Math.sqrt((double) sc.da * (double) (t.norm * t.norm)) + 1e-6f;
         return num / den;
     }
@@ -1131,6 +1291,9 @@ public class BoardRecogniser {
      * larger or smaller window. See {@link #REF_STEP_X}.
      */
     public static final int CANON = 96;
+
+    /** The canonical crop size, cached because {@link Imgproc#resize} takes it per call. */
+    private static final Size CANON_SIZE = new Size(CANON, CANON);
 
     /**
      * Lattice step, in pixels, of the 1080x2362 capture the bundled templates were cut

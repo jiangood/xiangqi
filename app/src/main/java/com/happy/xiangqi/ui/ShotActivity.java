@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
@@ -45,14 +46,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Analyses a screenshot that is handed to the app, either shared from the game through the
- * system share sheet or picked from the gallery.
+ * Analyses a screenshot picked from the gallery on the main screen.
  *
- * <p>This is the path to use when the floating button is not wanted: share a screenshot of the
+ * <p>This is the path to use when the floating button is not wanted: pick a screenshot of the
  * position and get the recommendation on a full screen, with the board drawn back at you so
- * the reading can be checked.
+ * the reading can be checked. It is internal to the app and is not registered for the system
+ * share sheet.
  */
 public class ShotActivity extends AppCompatActivity {
+
+    private static final String TAG = "ShotActivity";
 
     private ImageView image;
     private TextView status;
@@ -64,6 +67,7 @@ public class ShotActivity extends AppCompatActivity {
     private Analysis analysis;
     private BoardRecogniser recogniser;
     private PikafishEngine engine;
+    private final Object engineLock = new Object();
     private volatile boolean busy = false;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -72,7 +76,7 @@ public class ShotActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         buildUi();
 
-        Uri uri = incomingUri(getIntent());
+        Uri uri = getIntent().getData();
         if (uri == null) {
             status.setText("没有收到图片");
             return;
@@ -81,6 +85,7 @@ public class ShotActivity extends AppCompatActivity {
         try {
             bmp = load(uri);
         } catch (Exception ignored) {
+            Log.w(TAG, "cannot read " + uri, ignored);
         }
         if (bmp == null) {
             status.setText("无法读取图片");
@@ -88,27 +93,12 @@ public class ShotActivity extends AppCompatActivity {
         }
         source = bmp;
         image.setImageBitmap(bmp);
+        // Starting the engine (a child process plus the network load) takes most of a second.
+        // Begin it now so it runs beside the recognition instead of after it.
+        Thread warm = new Thread(this::startEngineQuietly, "xiangqi-engine-start");
+        warm.setDaemon(true);
+        warm.start();
         run();
-    }
-
-    /** Handles both a single shared image and a multi-select share. */
-    @SuppressWarnings("deprecation")
-    private Uri incomingUri(Intent intent) {
-        String action = intent.getAction();
-        if (Intent.ACTION_SEND.equals(action)) {
-            if (intent.getType() != null && intent.getType().startsWith("image/")) {
-                Uri legacy = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                if (legacy != null) {
-                    return legacy;
-                }
-            }
-            return intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        }
-        if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
-            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-            return list != null && !list.isEmpty() ? list.get(0) : null;
-        }
-        return null;
     }
 
     private Bitmap load(Uri uri) throws IOException {
@@ -265,25 +255,26 @@ public class ShotActivity extends AppCompatActivity {
                     return;
                 }
 
+                // The engine was started in onCreate; this only waits if it is still coming up.
+                ensureEngineStarted();
                 PikafishEngine eng = engine;
-                if (eng == null) {
-                    eng = new PikafishEngine(this);
-                    engine = eng;
-                }
-                // start() launches a child process; calling it on an already-started engine would
-                // leak the previous one. "换一张" re-enters here, so only start when needed.
-                if (!eng.isReady()) {
-                    eng.start();
-                }
-                Analysis result = eng.analyse(read.toFen(), PikafishEngine.THINK_TIME_MS);
+                Analysis result = eng.analyseDepth(
+                        read.toFen(), Advisor.getSettings().getSearchDepth(), 1);
                 analysis = result;
                 Advisor.publishReading(read);
                 Advisor.publishAnalysis(result);
+                long elapsed = System.currentTimeMillis() - t0;
+                show(read, result, null, elapsed);
                 // Archive the recommendation automatically; the record list on the main screen is
-                // where it is reviewed, so there is no manual save button.
-                Diagnostics.record(this, "shot", "auto", read, result,
-                        new ArrayList<>(eng.lastExchange()), bmp);
-                show(read, result, null, System.currentTimeMillis() - t0);
+                // where it is reviewed, so there is no manual save button. It goes after the
+                // result because PNG-compressing a full frame takes ~0.8 s.
+                try {
+                    Diagnostics.record(this, "shot", "auto", read, result,
+                            new ArrayList<>(eng.lastExchange()), bmp);
+                } catch (Throwable archiveFailure) {
+                    // A failed diagnostic copy must not replace an answer that is already shown.
+                    Log.w(TAG, "cannot archive the recommendation", archiveFailure);
+                }
             } catch (Throwable t) {
                 // Recognition and the engine both run off the UI thread, and a failure there
                 // used to take the whole process down with it, which reads as the app simply
@@ -309,6 +300,29 @@ public class ShotActivity extends AppCompatActivity {
             sb.append(parts.get(i));
         }
         return sb.toString();
+    }
+
+    /** Start the engine once, from the background warm-up or from the analysis thread. */
+    private void ensureEngineStarted() {
+        synchronized (engineLock) {
+            if (engine == null) {
+                engine = new PikafishEngine(this);
+            }
+            // start() launches a child process; calling it on an already-started engine would
+            // leak the previous one, so only start when needed.
+            if (!engine.isReady()) {
+                engine.start(PikafishEngine.resolveThreads(
+                        Advisor.getSettings().getEngineThreads()));
+            }
+        }
+    }
+
+    private void startEngineQuietly() {
+        try {
+            ensureEngineStarted();
+        } catch (Throwable t) {
+            Log.w(TAG, "engine failed to start", t);
+        }
     }
 
     private void show(BoardReading read, Analysis analysis, String problems, long ms) {
@@ -362,13 +376,17 @@ public class ShotActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         executor.shutdownNow();
-        if (engine != null) {
-            try {
-                engine.close();
-            } catch (Exception ignored) {
+        // Serialise with the background starter: closing an engine it is still bringing up
+        // would either leak the process or hand a closed one to the next run.
+        synchronized (engineLock) {
+            if (engine != null) {
+                try {
+                    engine.close();
+                } catch (Exception ignored) {
+                }
             }
+            engine = null;
         }
-        engine = null;
         if (source != null) {
             source.recycle();
         }
@@ -376,14 +394,10 @@ public class ShotActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
+    /** Explicit, in-app intent carrying the picked image as its data URI. */
     public static Intent intentFor(Context context, Uri uri) {
         Intent intent = new Intent(context, ShotActivity.class);
-        intent.setAction(Intent.ACTION_SEND);
-        intent.setType(context.getContentResolver().getType(uri));
-        if (intent.getType() == null) {
-            intent.setType("image/*");
-        }
-        intent.putExtra(Intent.EXTRA_STREAM, uri);
+        intent.setData(uri);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         return intent;
     }

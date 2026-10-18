@@ -59,15 +59,25 @@ public class CaptureService extends Service {
     private static final String TAG = "CaptureService";
     private static final String CHANNEL_ID = "capture";
     private static final int NOTIFICATION_ID = 4711;
-    /** Ask the engine for the single best move; deeper than MultiPV 2 within the same think time. */
+    /** Ask the engine for the single best move; deeper than MultiPV 2 at the same depth. */
     private static final int MULTI_PV = 1;
 
     public static final String ACTION_START = "com.happy.xiangqi.START_CAPTURE";
     public static final String ACTION_STOP = "com.happy.xiangqi.STOP_CAPTURE";
+    public static final String ACTION_RESTART_ENGINE = "com.happy.xiangqi.RESTART_ENGINE";
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_RESULT_DATA = "resultData";
 
+    /** True while the foreground service exists, so the settings screen can restart its engine. */
+    private static volatile boolean running;
+
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    /**
+     * Archiving is off the pipeline thread: PNG-compressing a full 1080x2362 frame costs the
+     * better part of a second, and the advice must not wait for a diagnostic copy to be written.
+     * This executor also owns the frame bitmap and recycles it when the record is done.
+     */
+    private final ExecutorService recordExecutor = Executors.newSingleThreadExecutor();
     private MediaProjection projection;
     private VirtualDisplay virtualDisplay;
     private ImageReader imageReader;
@@ -91,6 +101,7 @@ public class CaptureService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        running = true;
         HandlerThread thread = new HandlerThread("cap");
         thread.start();
         handler = new Handler(thread.getLooper());
@@ -113,6 +124,8 @@ public class CaptureService extends Service {
             }
         } else if (ACTION_STOP.equals(action)) {
             stopSelf();
+        } else if (ACTION_RESTART_ENGINE.equals(action)) {
+            executor.execute(this::restartEngineNow);
         }
         return START_NOT_STICKY;
     }
@@ -158,6 +171,13 @@ public class CaptureService extends Service {
                 overlay.showMessage("引擎启动失败：" + t.getMessage());
             }
         }
+        // Decoding the 32 templates is ~35-80 ms. Doing it now, while the user is still
+        // switching back to the game, keeps it off the first tap.
+        try {
+            recogniser().load();
+        } catch (Throwable t) {
+            Log.e(TAG, "templates failed to load", t);
+        }
 
         if (overlay != null) {
             overlay.showBubble("点击识别");
@@ -190,8 +210,34 @@ public class CaptureService extends Service {
     private PikafishEngine startEngine() {
         PikafishEngine e = new PikafishEngine(this);
         int configured = Advisor.getSettings().getEngineThreads();
-        e.start(configured > 0 ? configured : PikafishEngine.defaultThreads());
+        e.start(PikafishEngine.resolveThreads(configured));
         return e;
+    }
+
+    /** Restart the engine with the thread count currently saved in Settings. */
+    private void restartEngineNow() {
+        if (projection == null) {
+            return;
+        }
+        PikafishEngine old = engine;
+        engine = null;
+        if (old != null) {
+            try {
+                old.close();
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            engine = startEngine();
+            if (overlay != null) {
+                overlay.showMessage("引擎已按新的线程数重启");
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "engine restart failed", t);
+            if (overlay != null) {
+                overlay.showMessage("引擎重启失败：" + t.getMessage());
+            }
+        }
     }
 
     /**
@@ -201,7 +247,7 @@ public class CaptureService extends Service {
      */
     private Analysis analyseWithRestart(PikafishEngine eng, String fen) {
         try {
-            return eng.analyse(fen, PikafishEngine.THINK_TIME_MS, 24, MULTI_PV);
+            return eng.analyseDepth(fen, Advisor.getSettings().getSearchDepth(), MULTI_PV);
         } catch (RuntimeException first) {
             Log.w(TAG, "engine search failed, restarting: " + first.getMessage());
             PikafishEngine fresh;
@@ -221,7 +267,7 @@ public class CaptureService extends Service {
                 return null;
             }
             try {
-                return fresh.analyse(fen, PikafishEngine.THINK_TIME_MS, 24, MULTI_PV);
+                return fresh.analyseDepth(fen, Advisor.getSettings().getSearchDepth(), MULTI_PV);
             } catch (RuntimeException second) {
                 Log.e(TAG, "engine search failed again", second);
                 if (overlay != null) {
@@ -298,9 +344,7 @@ public class CaptureService extends Service {
             Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
                     + " conf=" + reading.confidence + " flipped=" + reading.flipped
                     + " geo=" + reading.geometry);
-            Diagnostics.record(this, "overlay", "识别有误：" + problems.get(0),
-                    reading, null, null, bmp);
-            bmp.recycle();
+            archive(reading, null, null, bmp, "识别有误：" + problems.get(0));
             // Say which check failed rather than a bare "可能有误": the message is the only
             // clue the user has about whether to recalibrate, re-shoot or check the board.
             if (overlay != null) {
@@ -312,8 +356,7 @@ public class CaptureService extends Service {
         String fen = reading.toFen();
         PikafishEngine eng = engine;
         if (eng == null) {
-            Diagnostics.record(this, "overlay", "引擎未就绪", reading, null, null, bmp);
-            bmp.recycle();
+            archive(reading, null, null, bmp, "引擎未就绪");
             if (overlay != null) {
                 overlay.showMessage("引擎未就绪");
             }
@@ -325,16 +368,13 @@ public class CaptureService extends Service {
         }
         Analysis analysis = analyseWithRestart(eng, fen);
         if (analysis == null) {
-            Diagnostics.record(this, "overlay", "引擎异常", reading, null, null, bmp);
-            bmp.recycle();
+            archive(reading, null, null, bmp, "引擎异常");
             return;
         }
-        // Record every completed recommendation so it can be reviewed from the main screen, then
-        // free the frame: nothing needs to be held after the record is written.
+        // Deliver first, archive afterwards: every completed recommendation is still recorded,
+        // but the PNG write no longer sits between the search finishing and the caption.
         PikafishEngine done = engine;
         List<String> transcript = done != null ? new ArrayList<>(done.lastExchange()) : null;
-        Diagnostics.record(this, "overlay", "auto", reading, analysis, transcript, bmp);
-        bmp.recycle();
         Advisor.publishAnalysis(analysis);
         MoveAdvice best = analysis.best;
         if (best == null) {
@@ -345,6 +385,7 @@ public class CaptureService extends Service {
                         ? "引擎没有给出走法（已经绝杀或将死）"
                         : "引擎没有给出可执行的着法");
             }
+            archive(reading, analysis, transcript, bmp, "auto");
             return;
         }
         Log.i(TAG, "advice " + best.chinese + " score=" + best.scoreText() + " depth=" + analysis.depth);
@@ -352,6 +393,21 @@ public class CaptureService extends Service {
             // The move itself becomes the caption; showAdvice leaves it up.
             overlay.showAdvice(analysis);
         }
+        archive(reading, analysis, transcript, bmp, "auto");
+    }
+
+    /** Write a record on the archiving thread; that thread also recycles the frame. */
+    private void archive(BoardReading reading, Analysis analysis, List<String> transcript,
+                         Bitmap bmp, String reason) {
+        recordExecutor.execute(() -> {
+            try {
+                Diagnostics.record(this, "overlay", reason, reading, analysis, transcript, bmp);
+            } catch (Throwable t) {
+                Log.w(TAG, "cannot archive the recommendation", t);
+            } finally {
+                bmp.recycle();
+            }
+        });
     }
 
     /** Sanity checks on a recognised board. */
@@ -434,6 +490,7 @@ public class CaptureService extends Service {
     }
 
     public void teardown() {
+        running = false;
         try {
             if (virtualDisplay != null) {
                 virtualDisplay.release();
@@ -466,12 +523,32 @@ public class CaptureService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         if (overlay != null) {
             overlay.destroy();
         }
         teardown();
         executor.shutdownNow();
+        recordExecutor.shutdownNow();
         super.onDestroy();
+    }
+
+    /** True while the capture service is alive. */
+    public static boolean isRunning() {
+        return running;
+    }
+
+    /** Rebuild the engine with the current settings; a no-op while the service is not running. */
+    public static void restartEngine(Context context) {
+        if (!running) {
+            return;
+        }
+        try {
+            Intent i = new Intent(context, CaptureService.class);
+            i.setAction(ACTION_RESTART_ENGINE);
+            context.startService(i);
+        } catch (Exception ignored) {
+        }
     }
 
     public static void start(Context context, int resultCode, Intent data) {

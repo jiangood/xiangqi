@@ -7,6 +7,13 @@ import com.happy.xiangqi.vision.BoardGeometry;
 
 /** User-tunable settings, persisted in SharedPreferences. */
 public class Settings {
+
+    /** Default search depth when the user has not chosen one. */
+    public static final int DEFAULT_SEARCH_DEPTH = 16;
+    /** Bounds offered by the UI; {@link #getSearchDepth()} also clamps to them. */
+    public static final int MIN_SEARCH_DEPTH = 10;
+    public static final int MAX_SEARCH_DEPTH = 20;
+
     private final SharedPreferences sp;
 
     public Settings(Context ctx) {
@@ -40,12 +47,46 @@ public class Settings {
         sp.edit().putInt("float_x", x).putInt("float_y", y).apply();
     }
 
+    /** Fixed-depth search budget. Higher is stronger and slower. */
+    public int getSearchDepth() {
+        return clampDepth(sp.getInt("depth", DEFAULT_SEARCH_DEPTH));
+    }
+
+    public void setSearchDepth(int v) {
+        sp.edit().putInt("depth", clampDepth(v)).apply();
+    }
+
+    private static int clampDepth(int v) {
+        return Math.max(MIN_SEARCH_DEPTH, Math.min(MAX_SEARCH_DEPTH, v));
+    }
+
+    /** Engine threads; 0 means "pick automatically from the core count". */
     public int getEngineThreads() {
         return sp.getInt("threads", 0);
     }
 
     public void setEngineThreads(int v) {
         sp.edit().putInt("threads", v).apply();
+    }
+
+    /** Whether the floating caption appends the recognised FEN. Default off. */
+    public boolean isShowFen() {
+        // Renamed from "show_fen" when the default changed from on to off, so an install that
+        // never touched the switch does not keep showing the FEN after the upgrade.
+        return sp.getBoolean("show_fen_v2", false);
+    }
+
+    public void setShowFen(boolean v) {
+        sp.edit().putBoolean("show_fen_v2", v).apply();
+    }
+
+    /** Whether opening the app should immediately ask for capture and show the overlay. */
+    public boolean isAutoStart() {
+        return sp.getBoolean("auto_start", true);
+    }
+
+    public void setAutoStart(boolean v) {
+        sp.edit().putBoolean("auto_start", v).apply();
     }
 
     /** Calibration overrides, stored as fractions; null means use the built-in default. */

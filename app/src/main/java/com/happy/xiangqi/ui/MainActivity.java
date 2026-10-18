@@ -8,7 +8,7 @@ import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.Settings;
+import android.widget.SeekBar;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -18,7 +18,9 @@ import androidx.core.content.ContextCompat;
 
 import com.happy.xiangqi.capture.CaptureService;
 import com.happy.xiangqi.core.Advisor;
+import com.happy.xiangqi.core.Settings;
 import com.happy.xiangqi.databinding.ActivityMainBinding;
+import com.happy.xiangqi.engine.PikafishEngine;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -26,6 +28,9 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<Intent> projectionLauncher;
     private ActivityResultLauncher<String> notificationLauncher;
     private ActivityResultLauncher<String> pickShotLauncher;
+    /** Guards auto-start so returning from the consent dialog does not prompt again. */
+    private boolean autoStartRequested;
+    private boolean autoStartPermissionSent;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -38,7 +43,9 @@ public class MainActivity extends AppCompatActivity {
                 result -> {
                     if (result.getResultCode() == RESULT_OK && result.getData() != null) {
                         CaptureService.start(this, result.getResultCode(), result.getData());
-                        toast("已启动，点击悬浮按钮获取走法建议");
+                        toast("已启动，点悬浮提示框获取走法建议");
+                        // The service is created asynchronously; refresh the toggle shortly after.
+                        b.buttonStartStop.postDelayed(this::updateStartStop, 600);
                     } else {
                         toast("未获得屏幕捕获权限");
                     }
@@ -61,29 +68,147 @@ public class MainActivity extends AppCompatActivity {
                 });
 
         b.buttonPickShot.setOnClickListener(v -> pickShotLauncher.launch("image/*"));
+        setupSettings();
         b.buttonRecords.setOnClickListener(v ->
                 startActivity(new Intent(this, RecordsActivity.class)));
-        b.buttonStart.setOnClickListener(v -> requestProjection());
-        b.buttonStop.setOnClickListener(v -> {
-            CaptureService.stop(this);
-            toast("已停止");
-        });
-        b.buttonOverlayPermission.setOnClickListener(v -> {
-            if (!hasOverlayPermission()) {
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName())));
+        b.buttonStartStop.setOnClickListener(v -> {
+            if (CaptureService.isRunning()) {
+                CaptureService.stop(this);
+                toast("已停止");
+                b.buttonStartStop.postDelayed(this::updateStartStop, 300);
             } else {
-                toast("悬浮窗权限已开启");
+                requestProjection();
             }
         });
-
         b.textStatus.setText(statusText());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // MainActivity is singleTask, so tapping the launcher again lands here rather than in
+        // onCreate. Treat it as a fresh open: let auto-start ask once more.
+        autoStartRequested = false;
+        autoStartPermissionSent = false;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        updateStartStop();
+        maybeAutoStart();
+    }
+
+    /**
+     * Auto-start opens the capture flow as soon as the main screen appears. Android does not
+     * allow silent screen capture, so the system consent dialog still appears — this only saves
+     * the extra tap on 启动. It is skipped when the service is already running (returning from
+     * the game) and when the user has turned the setting off.
+     */
+    private void maybeAutoStart() {
+        if (!Advisor.getSettings().isAutoStart()
+                || autoStartRequested
+                || CaptureService.isRunning()) {
+            return;
+        }
+        if (!hasOverlayPermission()) {
+            if (!autoStartPermissionSent) {
+                autoStartPermissionSent = true;
+                requestProjection();  // toast + overlay-permission page
+            }
+            return;
+        }
+        autoStartRequested = true;
+        requestProjection();
+    }
+
+    /** One button toggles the capture service: 启动 when stopped, 停止 while running. */
+    private void updateStartStop() {
+        b.buttonStartStop.setText(CaptureService.isRunning() ? "停止" : "启动");
         b.textStatus.setText(statusText());
+    }
+
+    /**
+     * Bind the two engine settings. Depth is applied per search, so it saves immediately; the
+     * thread count only takes effect when a child process starts, so a running capture service is
+     * asked to rebuild its engine.
+     */
+    private void setupSettings() {
+        final Settings settings = Advisor.getSettings();
+
+        int depth = settings.getSearchDepth();
+        b.seekDepth.setMax(Settings.MAX_SEARCH_DEPTH - Settings.MIN_SEARCH_DEPTH);
+        b.seekDepth.setProgress(depth - Settings.MIN_SEARCH_DEPTH);
+        showDepth(depth);
+        b.seekDepth.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                int d = Settings.MIN_SEARCH_DEPTH + progress;
+                showDepth(d);
+                if (fromUser) {
+                    settings.setSearchDepth(d);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+            }
+        });
+
+        final int cores = Runtime.getRuntime().availableProcessors();
+        final int auto = PikafishEngine.defaultThreads();
+        int threads = Math.max(0, Math.min(settings.getEngineThreads(), cores));
+        b.seekThreads.setMax(cores);
+        b.seekThreads.setProgress(threads);
+        showThreads(threads, auto, cores);
+        b.seekThreads.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                showThreads(progress, auto, cores);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                int value = bar.getProgress();
+                settings.setEngineThreads(value);
+                showThreads(value, auto, cores);
+                if (CaptureService.isRunning()) {
+                    CaptureService.restartEngine(MainActivity.this);
+                    toast("线程数已保存，引擎正在按新线程数重启");
+                }
+            }
+        });
+
+        b.checkShowFen.setChecked(settings.isShowFen());
+        b.checkShowFen.setOnCheckedChangeListener(
+                (button, checked) -> settings.setShowFen(checked));
+
+        b.checkAutoStart.setChecked(settings.isAutoStart());
+        b.checkAutoStart.setOnCheckedChangeListener(
+                (button, checked) -> settings.setAutoStart(checked));
+    }
+
+    private void showDepth(int depth) {
+        b.textDepth.setText("搜索深度：" + depth + "（"
+                + Settings.MIN_SEARCH_DEPTH + "–" + Settings.MAX_SEARCH_DEPTH
+                + "，越高越强、越慢）");
+    }
+
+    private void showThreads(int threads, int auto, int cores) {
+        if (threads <= 0) {
+            b.textThreads.setText("引擎线程：自动（" + auto + "，共 " + cores + " 核）");
+        } else {
+            b.textThreads.setText("引擎线程：" + threads + "（共 " + cores + " 核）");
+        }
     }
 
     private String statusText() {
@@ -95,15 +220,16 @@ public class MainActivity extends AppCompatActivity {
         } else {
             s.append("校准：使用默认布局比例\n");
         }
+        s.append("捕获：").append(CaptureService.isRunning() ? "运行中" : "未启动").append('\n');
         s.append("悬浮窗权限：")
-                .append(hasOverlayPermission() ? "已开启" : "未开启（需要悬浮窗才能显示建议）");
+                .append(hasOverlayPermission() ? "已开启" : "未开启（点「启动」会引导开启）");
         return s.toString();
     }
 
     private void requestProjection() {
         if (!hasOverlayPermission()) {
             toast("请先开启悬浮窗权限");
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + getPackageName())));
             return;
         }
@@ -129,7 +255,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean hasOverlayPermission() {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || android.provider.Settings.canDrawOverlays(this);
     }
 
     private void toast(String msg) {

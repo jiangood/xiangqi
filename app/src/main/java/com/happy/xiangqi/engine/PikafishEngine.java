@@ -56,8 +56,11 @@ public class PikafishEngine {
     public static final String NET_SHA256 =
             "7d13d73569a9b571ba0eb20cf1596247bc2a42738967e61afef6482b231e900e";
 
-    /** Fixed per-move search budget. The home screen no longer exposes this. */
-    public static final long THINK_TIME_MS = 1200L;
+    /**
+     * Depth used when a caller asks for neither a time nor a depth budget. The app always passes
+     * the user's configured depth; this is only a guard against an unbounded {@code go}.
+     */
+    public static final int FALLBACK_DEPTH = 16;
 
     private final Context context;
     private Process process;
@@ -263,6 +266,11 @@ public class PikafishEngine {
         return analyse(fen, timeMs, 24, Collections.<String>emptyList(), 1);
     }
 
+    /** Search {@code fen} to {@code depth} plies, with no wall-clock limit. */
+    public Analysis analyseDepth(String fen, int depth, int multiPv) {
+        return analyse(fen, 0, depth, Collections.<String>emptyList(), multiPv);
+    }
+
     public Analysis analyse(String fen, long timeMs, int maxDepth) {
         return analyse(fen, timeMs, maxDepth, Collections.<String>emptyList(), 1);
     }
@@ -303,9 +311,16 @@ public class PikafishEngine {
         drain();
         command("setoption name MultiPV value " + pvCount);
         command("position fen " + fen);
-        StringBuilder go = new StringBuilder();
-        go.append("go movetime ").append(Math.max(timeMs, 200));
-        go.append(" depth ").append(maxDepth);
+        StringBuilder go = new StringBuilder("go");
+        if (timeMs > 0) {
+            go.append(" movetime ").append(Math.max(timeMs, 200));
+        }
+        if (maxDepth > 0) {
+            go.append(" depth ").append(maxDepth);
+        } else if (timeMs <= 0) {
+            // A bare "go" would search until stopped; only reachable through a caller mistake.
+            go.append(" depth ").append(FALLBACK_DEPTH);
+        }
         if (moves != null && !moves.isEmpty()) {
             go.append(" searchmoves ");
             for (String move : moves) {
@@ -578,5 +593,14 @@ public class PikafishEngine {
             return 2;
         }
         return Math.min(n - 2, 8);
+    }
+
+    /** Resolve the configured thread count: 0 means auto, otherwise clamp to the core count. */
+    public static int resolveThreads(int configured) {
+        int cores = Runtime.getRuntime().availableProcessors();
+        if (configured <= 0) {
+            return defaultThreads();
+        }
+        return Math.max(1, Math.min(configured, cores));
     }
 }

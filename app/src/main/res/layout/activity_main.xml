@@ -35,25 +35,11 @@
             android:textSize="13sp" />
 
         <Button
-            android:id="@+id/buttonStart"
+            android:id="@+id/buttonStartStop"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="启动捕获并开始支招" />
-
-        <Button
-            android:id="@+id/buttonStop"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="停止" />
-
-        <Button
-            android:id="@+id/buttonOverlayPermission"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="授予悬浮窗权限" />
+            android:text="启动" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -68,13 +54,13 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="选择图片" />
+            android:text="选图" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
-            android:text="记录"
+            android:text="历史记录"
             android:textColor="#9E9E9E"
             android:textSize="13sp" />
 
@@ -83,7 +69,68 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="查看记录" />
+            android:text="记录" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="设置"
+            android:textColor="#9E9E9E"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/textDepth"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/seekDepth"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" />
+
+        <TextView
+            android:id="@+id/textThreads"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/seekThreads"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" />
+
+        <CheckBox
+            android:id="@+id/checkShowFen"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="悬浮窗显示 FEN"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp" />
+
+        <CheckBox
+            android:id="@+id/checkAutoStart"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="打开即启动"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="深度越高越强、耗时越长；线程数 0 = 自动。线程数改动会在悬浮窗运行时重启引擎生效。"
+            android:textColor="#8A8A8A"
+            android:textSize="12sp" />
 
         <TextView
             android:id="@+id/textStatus"
@@ -99,7 +146,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:lineSpacingExtra="4dp"
-            android:text="用法：\n1. 授予悬浮窗权限并启动捕获\n2. 切回象棋游戏\n3. 点击悬浮按钮，识别棋盘并显示推荐走法\n\n提示：识别使用 OpenCV 模板匹配，对选中棋子的高亮环、亮度变化与压缩噪点都有容错。"
+            android:text="用法：\n1. 打开 App 并按提示授予录屏/悬浮窗权限（自动启动可在设置关闭）\n2. 切回象棋游戏\n3. 点悬浮提示框，识别棋盘并显示推荐走法\n\n提示：识别使用 OpenCV 模板匹配，对选中棋子的高亮环、亮度变化与压缩噪点都有容错。"
             android:textColor="#8A8A8A"
             android:textSize="12sp" />
     </LinearLayout>

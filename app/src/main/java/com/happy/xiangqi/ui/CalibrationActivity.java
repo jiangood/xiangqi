@@ -380,8 +380,10 @@ public class CalibrationActivity extends AppCompatActivity {
             PikafishEngine eng = null;
             try {
                 eng = new PikafishEngine(this);
-                eng.start();
-                Analysis a = eng.analyse(fen, PikafishEngine.THINK_TIME_MS);
+                eng.start(PikafishEngine.resolveThreads(
+                        Advisor.getSettings().getEngineThreads()));
+                Analysis a = eng.analyseDepth(
+                        fen, Advisor.getSettings().getSearchDepth(), 1);
                 MoveAdvice best = a.best;
                 StringBuilder sb = new StringBuilder();
                 sb.append("引擎 ").append(a.engineName).append('\n');

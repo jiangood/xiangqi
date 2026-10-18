@@ -45,23 +45,13 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.XiangqiAdvisor" />
 
-        <!-- Accepts a screenshot shared from the game, or picked from the gallery. -->
+        <!-- Analyses a screenshot picked from the gallery on the main screen. Deliberately not
+             exported and with no share-sheet filters: the app is entered from its own UI. -->
         <activity
             android:name=".ui.ShotActivity"
-            android:exported="true"
+            android:exported="false"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.XiangqiAdvisor">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-            </intent-filter>
-        </activity>
+            android:theme="@style/Theme.XiangqiAdvisor" />
 
         <service
             android:name=".capture.CaptureService"
