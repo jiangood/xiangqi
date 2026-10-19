@@ -34,10 +34,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 2. A cheap contrast probe over the middle of each intersection drops the ~65 % of
  *    squares that hold no piece.  It is only a *filter*: the accept/reject decision
  *    is always made by the correlation score.
- * 3. Classification correlates the **central disc** of the crop against the piece
- *    templates.  The rim is excluded, so the coloured ring the game draws around a
- *    selected piece does not change the score (measured: 0.780 with and without a
- *    ring, versus 0.391 for a full-image match).
+ * 3. Classification correlates the **central disc** of the grayscale crop against the
+ *    piece templates.  Grayscale is not a loss here: red and black use different
+ *    characters (帥/將, 俥/車, 兵/卒, ...), so the glyph shape already identifies the
+ *    side, and scoring one channel instead of three is ~3x less work in the hot loop.
+ *    The rim is excluded, so the coloured ring the game draws around a selected piece
+ *    does not change the score (measured: 0.780 with and without a ring, versus 0.391
+ *    for a full-image match).
  * 4. Several templates are kept per piece type rather than an average, because the
  *    board has a lighting gradient and averaging smears the character strokes.
  * 5. Each square also records how far the winner beats the best *other* piece type;
@@ -60,9 +63,10 @@ public class BoardRecogniser {
         final String code;
         final String name;
         /**
-         * The template's masked, mean-centred pixels, packed one after another and premultiplied
-         * by sqrt(mask weight) (three floats per masked pixel). Scoring is then a plain dot
-         * product against {@link Scratch#centred}, with no mask indirection in the hot loop.
+         * The template's masked, mean-centred grayscale pixels, packed one after another and
+         * premultiplied by sqrt(mask weight) (one float per masked pixel). Scoring is then a
+         * plain dot product against {@link Scratch#centred}, with no mask indirection in the hot
+         * loop.
          */
         final float[] centred;
         final float norm;
@@ -77,9 +81,17 @@ public class BoardRecogniser {
 
     private final TemplateSource source;
 
+    /** Grayscale templates: the board read scores against these. */
     private List<Tpl> templates = Collections.emptyList();
     /** One representative per code, used for the cheap anchor-finding pass. */
     private List<Tpl> representatives = Collections.emptyList();
+    /**
+     * The same templates kept in colour. Only the picked-up-piece recovery uses them: a sprite
+     * the game draws enlarged and glowing is matched noticeably better in colour (measured,
+     * a held red general scores 0.61 in colour against 0.47 in grayscale, below the acceptance
+     * bar), while the ordinary 90-square read does not need the colour and pays 3x for it.
+     */
+    private List<Tpl> colorTemplates = Collections.emptyList();
     private boolean loaded = false;
 
     /** Correlations below this mean "no piece". Pieces scored >= 0.75, empties <= 0.54. */
@@ -115,10 +127,11 @@ public class BoardRecogniser {
         final Mat shrunk = new Mat();
         final Mat contrastMat = new Mat();
         final Rect rect = new Rect();
-        final byte[] pix = new byte[CANON * CANON * 3];
-        /** Reused staging buffer for {@link Mat#get}: one 96x96 BGRA read per offset. */
-        final byte[] raw = new byte[CANON * CANON * 4];
-        final byte[] contrastBytes = new byte[CANON * CANON * 4];
+        /** The current 96x96 grayscale crop. */
+        final byte[] pix = new byte[CANON * CANON];
+        /** Reused staging buffer for {@link Mat#get}: one 96x96 grayscale read per offset. */
+        final byte[] raw = new byte[CANON * CANON];
+        final byte[] contrastBytes = new byte[CANON * CANON];
 
         /**
          * The padded source window, resized once per square. All the offsets a pass probes are
@@ -126,7 +139,7 @@ public class BoardRecogniser {
          * once per square instead of once per offset.
          */
         final Mat patchSmall = new Mat();
-        byte[] patchRaw = new byte[(CANON + 2 * 18) * (CANON + 2 * 18) * 4];
+        byte[] patchRaw = new byte[(CANON + 2 * 18) * (CANON + 2 * 18)];
         int patchW;
         int patchH;
         int patchSrcX;
@@ -137,18 +150,21 @@ public class BoardRecogniser {
         /**
          * The current crop with the masked mean subtracted, packed the same way as
          * {@link Tpl#centred} and filled by {@link #prepareCrop} once per offset. Recomputing it
-         * for every template was the hottest redundant work. Only the first
-         * {@code maskPixels * 3} entries are used; the array is sized for the full square so a
-         * worker never has to reallocate.
+         * for every template was the hottest redundant work. Only the first {@code maskPixels}
+         * entries are used; the array is sized for the full square so a worker never has to
+         * reallocate.
          */
-        final float[] centred = new float[CANON * CANON * 3];
+        final float[] centred = new float[CANON * CANON];
         float da;
+
+        // Colour buffers, used only by the picked-up-piece recovery (see colorTemplates).
+        final byte[] colorPix = new byte[CANON * CANON * 3];
+        final byte[] colorRaw = new byte[CANON * CANON * 4];
+        final float[] colorCentred = new float[CANON * CANON * 3];
+        float colorDa;
     }
 
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
-
-    private static final java.util.concurrent.atomic.AtomicInteger DEBUG_N =
-            new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * Squares are independent, so the heavy per-square search runs on this shared pool. Null on
@@ -184,13 +200,15 @@ public class BoardRecogniser {
         }
         buildMask();
         List<Tpl> list = new ArrayList<>();
+        List<Tpl> colorList = new ArrayList<>();
         for (Map.Entry<String, List<String>> entry : source.manifest().entrySet()) {
             String code = entry.getKey();
             for (String name : entry.getValue()) {
                 MatOfByte raw = new MatOfByte(source.read(name));
                 // Decoding with imdecode rather than a Bitmap keeps this class Android-free.
-                // Templates are therefore always BGR, and the frame is put into the matching
-                // order by toBgra() before anything is scored against them.
+                // Each template is prepared twice: in grayscale for the board read (the frame
+                // is reduced by toGray() before anything is scored) and in colour for the
+                // picked-up recovery only.
                 Mat src = Imgcodecs.imdecode(raw, Imgcodecs.IMREAD_COLOR);
                 raw.release();
                 if (src.empty()) {
@@ -205,15 +223,23 @@ public class BoardRecogniser {
                                     + " but CANON is " + CANON + "; re-extract the templates at "
                                     + CANON + "x" + CANON);
                 }
+                Mat gray = new Mat();
+                Imgproc.cvtColor(src, gray, Imgproc.COLOR_BGR2GRAY);
                 Mat canon = new Mat();
-                Imgproc.resize(src, canon, CANON_SIZE);
-                list.add(prepare(code, name, readRaw(canon)));
+                Imgproc.resize(gray, canon, CANON_SIZE);
+                list.add(prepare(code, name, readRaw(canon), 1));
                 canon.release();
+                gray.release();
+                Mat canonColor = new Mat();
+                Imgproc.resize(src, canonColor, CANON_SIZE);
+                colorList.add(prepare(code, name, readRaw(canonColor), 3));
+                canonColor.release();
                 src.release();
             }
         }
         templates = list;
         representatives = distinctByCode(list);
+        colorTemplates = colorList;
         loaded = true;
     }
 
@@ -233,42 +259,45 @@ public class BoardRecogniser {
         return templates.size();
     }
 
-    /** Subtract the masked mean and record the norm, so scoring later is a single pass. */
-    private Tpl prepare(String code, String name, float[] data) {
+    /**
+     * Subtract the masked mean and record the norm, so scoring later is a single pass.
+     * {@code channels} is 1 for the grayscale templates and 3 for the colour set.
+     */
+    private Tpl prepare(String code, String name, float[] data, int channels) {
         float mb = 0f;
         for (int i = 0; i < maskIdx.length; i++) {
-            int p = maskIdx[i];
-            mb += maskWeights[i] * (data[p * 3] + data[p * 3 + 1] + data[p * 3 + 2]);
+            int p = maskIdx[i] * channels;
+            float sum = 0f;
+            for (int c = 0; c < channels; c++) {
+                sum += data[p + c];
+            }
+            mb += maskWeights[i] * sum;
         }
-        mb /= maskWeightSum * 3f;
-        float[] packed = new float[maskPixels * 3];
+        mb /= maskWeightSum * channels;
+        float[] packed = new float[maskPixels * channels];
         float sumSq = 0f;
         int o = 0;
         for (int i = 0; i < maskIdx.length; i++) {
-            int p = maskIdx[i];
+            int p = maskIdx[i] * channels;
             float sw = maskSqrtWeights[i];
-            float b = (data[p * 3] - mb) * sw;
-            float g = (data[p * 3 + 1] - mb) * sw;
-            float r = (data[p * 3 + 2] - mb) * sw;
-            packed[o++] = b;
-            packed[o++] = g;
-            packed[o++] = r;
-            sumSq += b * b + g * g + r * r;
+            for (int c = 0; c < channels; c++) {
+                float b = (data[p + c] - mb) * sw;
+                packed[o++] = b;
+                sumSq += b * b;
+            }
         }
         // sumSq already carries the weight, because both factors were scaled by sqrt(weight).
         return new Tpl(code, name, packed, (float) Math.sqrt(sumSq) + 1e-6f);
     }
 
+    /** Read a Mat into the packed float layout {@link #prepare} expects. */
     private float[] readRaw(Mat m) {
-        int ch = m.channels();
-        byte[] buf = new byte[m.rows() * m.cols() * ch];
+        int channels = m.channels();
+        byte[] buf = new byte[m.rows() * m.cols() * channels];
         m.get(0, 0, buf);
-        float[] out = new float[CANON * CANON * 3];
-        int o = 0;
-        for (int k = 0; k < CANON * CANON; k++) {
-            out[o++] = (buf[k * ch] & 0xFF);
-            out[o++] = (buf[k * ch + 1] & 0xFF);
-            out[o++] = (buf[k * ch + 2] & 0xFF);
+        float[] out = new float[buf.length];
+        for (int k = 0; k < buf.length; k++) {
+            out[k] = (buf[k] & 0xFF);
         }
         return out;
     }
@@ -369,7 +398,9 @@ public class BoardRecogniser {
         load();
         int w = frame.cols();
         int h = frame.rows();
-        Mat source = toBgra(frame);
+        Mat source = toGray(frame);
+        // A frame that is already grayscale is used as-is, so never release the caller's Mat.
+        boolean ownsSource = source != frame;
         try {
             BoardGeometry geometry = BoardGeometry.fromFractions(w, h, fractions);
             Lattice lat = Lattice.of(geometry);
@@ -414,7 +445,7 @@ public class BoardRecogniser {
             }
             // A piece held under the player's finger is drawn scaled and lifted; give those
             // squares a second, wider look before deciding they are empty.
-            recoverPickedUp(source, reading);
+            recoverPickedUp(frame, source, reading);
             List<CellReading> occ = new ArrayList<>();
             float sum = 0f;
             for (CellReading cell : reading.cells) {
@@ -434,16 +465,42 @@ public class BoardRecogniser {
             }
             return reading.withResult(confidence, ambiguous);
         } finally {
-            source.release();
+            if (ownsSource) {
+                source.release();
+            }
         }
     }
 
     /**
-     * Put the frame into the BGRA order the templates and every scorer below assume.
+     * Reduce the frame to the single grayscale channel the templates and every scorer below
+     * assume. A frame that is already grayscale is returned as-is (and must not be released by
+     * the caller of this method).
      *
      * <p>{@code Imgcodecs.imdecode(..., IMREAD_COLOR)} yields BGR, while Android hands over an
      * ARGB_8888 capture through {@code Utils.bitmapToMat}, which copies the Bitmap's bytes out
      * in memory order, i.e. RGBA.
+     */
+    private Mat toGray(Mat frame) {
+        int channels = frame.channels();
+        if (channels == 1) {
+            return frame;
+        }
+        Mat out = new Mat();
+        if (channels == 3) {
+            Imgproc.cvtColor(frame, out, Imgproc.COLOR_BGR2GRAY);
+        } else if (channels == 4) {
+            Imgproc.cvtColor(frame, out, Imgproc.COLOR_RGBA2GRAY);
+        } else {
+            out.create(frame.rows(), frame.cols(), CvType.CV_8UC1);
+            out.setTo(new Scalar(0.0));
+        }
+        return out;
+    }
+
+    /**
+     * Put the frame into the BGRA order the colour templates assume, for the picked-up-piece
+     * recovery. {@code Imgcodecs.imdecode(..., IMREAD_COLOR)} yields BGR while Android's
+     * ARGB_8888 capture is RGBA, so both are normalised here.
      */
     private Mat toBgra(Mat frame) {
         Mat out = new Mat();
@@ -761,7 +818,6 @@ public class BoardRecogniser {
                     (float) cx, (float) cy, 0f, 0f);
             return;
         }
-
         double maxOffset = widenUncertain
                 ? Math.max(maxAbs(offsets), maxAbs(COARSE_OFFSETS))
                 : maxAbs(offsets);
@@ -848,18 +904,6 @@ public class BoardRecogniser {
                 // Best template, plus the best template of a *different* piece type: the
                 // gap between the two is what says whether the class is settled.
                 Match m = classify(set, sc, allowShi);
-                if (file == 4 && rank == 8 && System.getenv("XIANGQI_DEBUG_CELL") != null) {
-                    System.out.println(String.format(
-                            "    cell 4/8 off(%.0f,%.0f) win=%s %.3f margin %.3f (win=%dx%d at %d,%d)",
-                            dx, dy, m.code, m.score, m.margin, winW, winH, sx, sy));
-                    if (!sc.patchUsable && dx == 2.0 && dy == 0.0) {
-                        int n = DEBUG_N.incrementAndGet();
-                        org.opencv.imgcodecs.Imgcodecs.imwrite(
-                                "app/src/test/resources/val/_dbg_win_" + n + ".png", win);
-                        org.opencv.imgcodecs.Imgcodecs.imwrite(
-                                "app/src/test/resources/val/_dbg_small_" + n + ".png", small);
-                    }
-                }
                 if (m.score > best.score) {
                     best.score = m.score;
                     best.code = m.code;
@@ -897,7 +941,7 @@ public class BoardRecogniser {
         int pad = (int) Math.round(maxOffset);
         int cw = CANON + 2 * pad;
         int chh = CANON + 2 * pad;
-        int rawLen = cw * chh * 4;
+        int rawLen = cw * chh;
         if (sc.patchRaw.length != rawLen) {
             sc.patchRaw = new byte[rawLen];
         }
@@ -920,19 +964,16 @@ public class BoardRecogniser {
         return true;
     }
 
-    /** Copy the 96x96 canonical crop at (ox, oy) out of the prepared patch, BGR packed. */
+    /** Copy the 96x96 canonical crop at (ox, oy) out of the prepared grayscale patch. */
     private static void copyPatchCrop(Scratch sc, int ox, int oy) {
         byte[] raw = sc.patchRaw;
-        int stride = sc.patchW * 4;
+        int stride = sc.patchW;
         byte[] p = sc.pix;
         int o = 0;
         for (int y = 0; y < CANON; y++) {
-            int r = (oy + y) * stride + ox * 4;
+            int r = (oy + y) * stride + ox;
             for (int x = 0; x < CANON; x++) {
-                p[o++] = raw[r];
-                p[o++] = raw[r + 1];
-                p[o++] = raw[r + 2];
-                r += 4;
+                p[o++] = raw[r++];
             }
         }
     }
@@ -983,16 +1024,26 @@ public class BoardRecogniser {
      * <p>The recovered cell keeps the square's own centre rather than the lifted position, so
      * the lattice refit (already done) and the overlays are unaffected.
      */
-    private void recoverPickedUp(Mat src, BoardReading reading) {
+    private void recoverPickedUp(Mat frame, Mat gray, BoardReading reading) {
         BoardGeometry g = reading.geometry;
         int baseW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
         int baseH = clampWindow((int) Math.round(CANON * (g.stepY / REFERENCE.stepY)));
         List<CellReading> cells = reading.cells;
 
-        // The expensive probe is only worth running on the squares that passed the contrast
-        // probe but stayed empty. On a board with nothing held this list is empty, or holds
-        // the one intersection a strong background happens to light up.
-        List<Integer> todo = new ArrayList<>();
+        // The expensive probe is only worth running on squares that could hold a piece. A busy
+        // board theme (gold grid on dark wood, "楚河汉界" lettering) pushes *every* empty square
+        // past the contrast probe -- measured, 59 of 90 on new_board.png -- and probing all of
+        // them with the full scale/lift pyramid cost 1.1 s of a 1.6 s read.
+        //
+        // Rank the candidates by masked contrast, not by the correlation the read found. A piece
+        // that the game has drawn differently (held: enlarged and glowing; selected: lifted a
+        // few pixels) leaves ink inside its square even when the coarse search misses its
+        // alignment: measured 89 (05.jpg, file 3 rank 6) and 68 (picked_up_general.png) against
+        // 30-48 for the empty squares of the same themes. The correlation, by contrast, can sit
+        // *below* six empty squares once the sprite is off-scale, which is how the cap used to
+        // drop a real piece. Contrast is still only a ranking: acceptance is the correlation of
+        // the probe itself, so a decorative square that ranks high is probed and rejected.
+        List<int[]> candidates = new ArrayList<>();
         Scratch mainScratch = SCRATCH.get();
         for (int i = 0; i < cells.size(); i++) {
             CellReading cell = cells.get(i);
@@ -1001,37 +1052,60 @@ public class BoardRecogniser {
             }
             double cx = g.centreX(cell.file);
             double cy = g.centreY(cell.rank);
-            if (contrast(src, (int) Math.round(cx - baseW / 2.0),
-                    (int) Math.round(cy - baseH / 2.0), baseW, baseH, mainScratch)
-                    < contrastThreshold) {
+            float c = contrast(gray, (int) Math.round(cx - baseW / 2.0),
+                    (int) Math.round(cy - baseH / 2.0), baseW, baseH, mainScratch);
+            if (c < contrastThreshold) {
                 continue;
             }
-            todo.add(i);
+            candidates.add(new int[]{i, Float.floatToIntBits(c)});
         }
-        if (todo.isEmpty()) {
+        if (candidates.isEmpty()) {
             return;
         }
-        CellReading[] lifted = new CellReading[todo.size()];
-        if (POOL == null || todo.size() == 1) {
-            Scratch sc = SCRATCH.get();
-            for (int k = 0; k < todo.size(); k++) {
-                lifted[k] = probePickedUp(src, g, cells.get(todo.get(k)), sc);
-            }
-        } else {
-            List<Callable<Void>> tasks = new ArrayList<>(todo.size());
-            for (int k = 0; k < todo.size(); k++) {
-                final int idx = k;
-                tasks.add(() -> {
-                    lifted[idx] = probePickedUp(src, g, cells.get(todo.get(idx)), SCRATCH.get());
-                    return null;
-                });
-            }
-            await(tasks, "recovery");
+        // Highest contrast first; the read's correlation breaks ties, because it at least knows
+        // where something piece-shaped won its search.
+        candidates.sort((a, b) -> {
+            int byContrast = Float.compare(
+                    Float.intBitsToFloat(b[1]), Float.intBitsToFloat(a[1]));
+            return byContrast != 0 ? byContrast
+                    : Float.compare(cells.get(b[0]).score, cells.get(a[0]).score);
+        });
+        List<Integer> todo = new ArrayList<>();
+        int limit = Math.min(candidates.size(), MAX_PICKED_UP_CANDIDATES);
+        for (int k = 0; k < limit; k++) {
+            todo.add(candidates.get(k)[0]);
         }
-        for (int k = 0; k < todo.size(); k++) {
-            if (lifted[k] != null) {
-                cells.set(todo.get(k), lifted[k]);
+        // The probe matches a sprite the game draws with its own colours (a held red general is
+        // a deep red glyph on a light disc, which a grayscale match loses), so it runs in colour.
+        // The conversion is paid only when there is something to probe, i.e. never on a board
+        // with no held or selected piece.
+        Mat color = toBgra(frame);
+        try {
+            CellReading[] lifted = new CellReading[todo.size()];
+            if (POOL == null || todo.size() == 1) {
+                Scratch sc = SCRATCH.get();
+                for (int k = 0; k < todo.size(); k++) {
+                    lifted[k] = probePickedUp(color, g, cells.get(todo.get(k)), sc);
+                }
+            } else {
+                List<Callable<Void>> tasks = new ArrayList<>(todo.size());
+                for (int k = 0; k < todo.size(); k++) {
+                    final int idx = k;
+                    tasks.add(() -> {
+                        lifted[idx] = probePickedUp(color, g, cells.get(todo.get(idx)),
+                                SCRATCH.get());
+                        return null;
+                    });
+                }
+                await(tasks, "recovery");
             }
+            for (int k = 0; k < todo.size(); k++) {
+                if (lifted[k] != null) {
+                    cells.set(todo.get(k), lifted[k]);
+                }
+            }
+        } finally {
+            color.release();
         }
     }
 
@@ -1052,7 +1126,7 @@ public class BoardRecogniser {
             for (double dx : SELECTED_OFFSETS) {
                 int sx = (int) Math.round(g.centreX(empty.file) + dx * unitX - baseW / 2.0);
                 int sy = (int) Math.round(g.centreY(empty.rank) + dy * unitY - baseH / 2.0);
-                Match m = scoreWindow(src, sx, sy, baseW, baseH, sc);
+                Match m = scoreWindowColor(src, sx, sy, baseW, baseH, sc);
                 if (m != null && m.score > bestScore) {
                     bestScore = m.score;
                     bestCode = m.code;
@@ -1071,7 +1145,7 @@ public class BoardRecogniser {
                 for (double fx : PICKED_UP_DX) {
                     int sx = (int) Math.round(g.centreX(empty.file) + fx * g.stepX - w / 2.0);
                     int sy = (int) Math.round(g.centreY(empty.rank) + fy * g.stepY - h / 2.0);
-                    Match m = scoreWindow(src, sx, sy, w, h, sc);
+                    Match m = scoreWindowColor(src, sx, sy, w, h, sc);
                     if (m != null && m.score > bestScore) {
                         bestScore = m.score;
                         bestCode = m.code;
@@ -1088,14 +1162,14 @@ public class BoardRecogniser {
                 (float) g.centreX(empty.file), (float) g.centreY(empty.rank), 0f, 0f);
     }
 
-    /** Crop one window and score it, or null when the crop falls outside the frame. */
-    private Match scoreWindow(Mat src, int sx, int sy, int w, int h, Scratch sc) {
+    /** Crop one window and score it in colour, or null when the crop falls outside the frame. */
+    private Match scoreWindowColor(Mat src, int sx, int sy, int w, int h, Scratch sc) {
         if (!copyWindow(src, sx, sy, w, h, sc.window)) {
             return null;
         }
         Imgproc.resize(sc.window, sc.shrunk, CANON_SIZE);
-        readPixels(sc.shrunk, sc);
-        return classify(templates, sc);
+        readPixelsColor(sc.shrunk, sc);
+        return classifyColor(sc);
     }
 
     /** The winner of one scoring pass: best template, its score, and its lead over the best
@@ -1126,13 +1200,23 @@ public class BoardRecogniser {
         // The crop's masked mean and norm do not depend on the template, so they are computed
         // once here instead of once per template inside score().
         prepareCrop(sc);
+        return classifyPrepared(set, sc, allowShi, false);
+    }
+
+    /** The colour counterpart of {@link #classify(List, Scratch, boolean)}; recovery only. */
+    private Match classifyColor(Scratch sc) {
+        prepareCropColor(sc);
+        return classifyPrepared(colorTemplates, sc, true, true);
+    }
+
+    private Match classifyPrepared(List<Tpl> set, Scratch sc, boolean allowShi, boolean color) {
         Match m = new Match();
         float runnerUp = -2f;
         for (Tpl t : set) {
             if (!allowShi && t.code.endsWith("_shi")) {
                 continue;
             }
-            float value = score(t, sc);
+            float value = color ? scoreColor(t, sc) : score(t, sc);
             if (value > m.score) {
                 if (!t.code.equals(m.code) && m.score > runnerUp) {
                     runnerUp = m.score;
@@ -1156,26 +1240,49 @@ public class BoardRecogniser {
         byte[] p = sc.pix;
         float mb = 0f;
         for (int i = 0; i < maskPixels; i++) {
-            int k = maskIdx[i];
-            float w = maskWeights[i];
-            mb += w * ((p[k * 3] & 0xFF) + (p[k * 3 + 1] & 0xFF) + (p[k * 3 + 2] & 0xFF));
+            mb += maskWeights[i] * (p[maskIdx[i]] & 0xFF);
         }
-        mb /= maskWeightSum * 3f;
+        mb /= maskWeightSum;
         float da = 0f;
         float[] c = sc.centred;
         int o = 0;
         for (int i = 0; i < maskPixels; i++) {
-            int k = maskIdx[i];
             float sw = maskSqrtWeights[i];
-            float ab = ((p[k * 3] & 0xFF) - mb) * sw;
-            float ag = ((p[k * 3 + 1] & 0xFF) - mb) * sw;
-            float ar = ((p[k * 3 + 2] & 0xFF) - mb) * sw;
+            float ab = ((p[maskIdx[i]] & 0xFF) - mb) * sw;
             c[o++] = ab;
-            c[o++] = ag;
-            c[o++] = ar;
-            da += ab * ab + ag * ag + ar * ar;
+            da += ab * ab;
         }
         sc.da = da;
+    }
+
+    /**
+     * The colour counterpart of {@link #prepareCrop(Scratch)}: three values per masked pixel.
+     * Only the picked-up recovery runs it.
+     */
+    private void prepareCropColor(Scratch sc) {
+        byte[] p = sc.colorPix;
+        float mb = 0f;
+        for (int i = 0; i < maskPixels; i++) {
+            int k = maskIdx[i] * 3;
+            mb += maskWeights[i]
+                    * ((p[k] & 0xFF) + (p[k + 1] & 0xFF) + (p[k + 2] & 0xFF));
+        }
+        mb /= maskWeightSum * 3f;
+        float da = 0f;
+        float[] c = sc.colorCentred;
+        int o = 0;
+        for (int i = 0; i < maskPixels; i++) {
+            int k = maskIdx[i] * 3;
+            float sw = maskSqrtWeights[i];
+            float b = ((p[k] & 0xFF) - mb) * sw;
+            float g = ((p[k + 1] & 0xFF) - mb) * sw;
+            float r = ((p[k + 2] & 0xFF) - mb) * sw;
+            c[o++] = b;
+            c[o++] = g;
+            c[o++] = r;
+            da += b * b + g * g + r * r;
+        }
+        sc.colorDa = da;
     }
 
     /** Copy a winW x winH window, clamped to the frame; false if the crop is empty. */
@@ -1196,13 +1303,25 @@ public class BoardRecogniser {
     }
 
     private void readPixels(Mat m, Scratch sc) {
-        int ch = m.channels();
         byte[] buf = sc.raw;
-        if (buf.length != CANON * CANON * ch) {
-            buf = new byte[CANON * CANON * ch];
+        int n = m.rows() * m.cols();
+        if (buf.length != n) {
+            buf = new byte[n];
         }
         m.get(0, 0, buf);
-        byte[] p = sc.pix;
+        System.arraycopy(buf, 0, sc.pix, 0, Math.min(buf.length, sc.pix.length));
+    }
+
+    /** Read the first three bytes of each pixel (BGR order) into {@link Scratch#colorPix}. */
+    private void readPixelsColor(Mat m, Scratch sc) {
+        int ch = m.channels();
+        byte[] buf = sc.colorRaw;
+        int n = CANON * CANON * ch;
+        if (buf.length != n) {
+            buf = new byte[n];
+        }
+        m.get(0, 0, buf);
+        byte[] p = sc.colorPix;
         int o = 0;
         for (int k = 0; k < CANON * CANON; k++) {
             p[o++] = buf[k * ch];
@@ -1229,33 +1348,33 @@ public class BoardRecogniser {
         Mat sub = src.submat(sc.rect);
         Mat tmp = sc.contrastMat;
         Imgproc.resize(sub, tmp, CANON_SIZE);
-        int ch = tmp.channels();
         byte[] buf = sc.contrastBytes;
-        if (buf.length != CANON * CANON * ch) {
-            buf = new byte[CANON * CANON * ch];
-        }
         tmp.get(0, 0, buf);
-        float acc = 0f;
-        for (int c = 0; c < 3; c++) {
-            float mean = 0f;
-            for (int i = 0; i < maskPixels; i++) {
-                mean += maskWeights[i] * (buf[maskIdx[i] * ch + c] & 0xFF);
-            }
-            mean /= maskWeightSum;
-            float sq = 0f;
-            for (int i = 0; i < maskPixels; i++) {
-                float d = (buf[maskIdx[i] * ch + c] & 0xFF) - mean;
-                sq += maskWeights[i] * d * d;
-            }
-            acc += (float) Math.sqrt(sq / maskWeightSum);
+        float mean = 0f;
+        for (int i = 0; i < maskPixels; i++) {
+            mean += maskWeights[i] * (buf[maskIdx[i]] & 0xFF);
+        }
+        mean /= maskWeightSum;
+        float sq = 0f;
+        for (int i = 0; i < maskPixels; i++) {
+            float d = (buf[maskIdx[i]] & 0xFF) - mean;
+            sq += maskWeights[i] * d * d;
         }
         sub.release();
-        return acc / 3f;
+        return (float) Math.sqrt(sq / maskWeightSum);
     }
 
-    /** Masked NCC of the prepared crop against one template. */
+    /** Masked NCC of the prepared grayscale crop against one template. */
     private float score(Tpl t, Scratch sc) {
-        float[] c = sc.centred;
+        return dot(t, sc.centred, sc.da);
+    }
+
+    /** Masked NCC of the prepared colour crop against one template; recovery only. */
+    private float scoreColor(Tpl t, Scratch sc) {
+        return dot(t, sc.colorCentred, sc.colorDa);
+    }
+
+    private static float dot(Tpl t, float[] c, float da) {
         float[] d = t.centred;
         // Contiguous, weight-folded dot product. Four partial sums break the serial dependency
         // chain on a single accumulator: one FMA has ~4-cycle latency, so a plain
@@ -1277,7 +1396,7 @@ public class BoardRecogniser {
             s0 += c[i] * d[i];
         }
         float num = (s0 + s1) + (s2 + s3);
-        float den = (float) Math.sqrt((double) sc.da * (double) (t.norm * t.norm)) + 1e-6f;
+        float den = (float) Math.sqrt((double) da * (double) (t.norm * t.norm)) + 1e-6f;
         return num / den;
     }
 
@@ -1359,6 +1478,16 @@ public class BoardRecogniser {
      * much wider than the held-piece pyramid it runs beside.
      */
     private static final double[] SELECTED_OFFSETS = {-9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0};
+    /**
+     * How many empty squares the held-piece fallback may probe. Its full pyramid is ~200 window
+     * classifications per square, and a busy board theme can make every empty square look
+     * textured, so an uncapped sweep dominated the read (measured 1.1 s on {@code new_board.png}).
+     * The candidates are ranked by masked contrast (see {@link #recoverPickedUp}): a piece the
+     * game has drawn enlarged or lifted still puts ink inside its square and scores 68-89, while
+     * empty squares of the same themes stay at 30-48. Six leaves room for a few decorations that
+     * rank high and are then rejected, while keeping the fallback cheap.
+     */
+    private static final int MAX_PICKED_UP_CANDIDATES = 6;
     /**
      * How far a match may fall short of {@link #presenceThreshold} and still count, provided the
      * winner leads the best other piece type by at least {@link #marginThreshold}. Empty board

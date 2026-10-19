@@ -1,7 +1,6 @@
 package verify;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
 
 import com.happy.xiangqi.vision.BoardGeometry;
 import com.happy.xiangqi.vision.BoardReading;
@@ -58,11 +57,13 @@ public class ChannelOrderTest {
     }
 
     /**
-     * The scoring is a masked dot product between the crop and a template, so a wrong channel
-     * order changes it. This pins the size of the effect.
+     * The board is matched in grayscale, whose luminance conversion depends only slightly on
+     * whether the 4-channel input is RGBA or BGRA (the red and blue weights swap), so a
+     * mismatched order is no longer a correctness cliff. It must still read the same position;
+     * this pins that the grayscale path is not order-sensitive the way the colour one was.
      */
     @Test
-    public void aFrameInTheWrongChannelOrderScoresFarWorse() {
+    public void aFrameInTheWrongChannelOrderStillReadsTheSame() {
         Fixtures.Reference ref = Fixtures.opening();
         Mat bgr = Fixtures.decode(ref.file);
         Mat right = new Mat();
@@ -77,10 +78,10 @@ public class ChannelOrderTest {
                     "%s: correct order %.3f (%d pieces), swapped %.3f (%d pieces)",
                     ref.name(), good.confidence, good.getPieceCount(),
                     bad.confidence, bad.getPieceCount()));
-            assertTrue(
-                    "a mismatched channel order must cost real confidence, got "
-                            + String.format("%.3f vs %.3f", bad.confidence, good.confidence),
-                    good.confidence - bad.confidence > 0.1f);
+            assertEquals(
+                    "a mismatched channel order must still read the same position",
+                    good.toFen(), bad.toFen());
+            assertEquals("piece count must be identical", good.getPieceCount(), bad.getPieceCount());
         } finally {
             right.release();
             wrong.release();
