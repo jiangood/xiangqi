@@ -74,7 +74,7 @@ public final class FlyknifeBook {
                 if (item == null || !key.equals(positionKey(item.optString("fen", "")))) continue;
                 String move = item.optString("move", "").trim();
                 // Pikafish uses coordinate moves such as a0a1. Ignore malformed book records.
-                if (!move.matches("[a-i][0-9][a-i][0-9]")) continue;
+                if (!isCoordinateMove(move)) continue;
                 String license = item.optString("license", "").trim();
                 String source = item.optString("source", "").trim();
                 if (license.isEmpty() || source.isEmpty()) continue;
@@ -96,7 +96,11 @@ public final class FlyknifeBook {
         return out.toString();
     }
 
-    private static String positionKey(String fen) {
+    static boolean isCoordinateMove(String move) {
+        return move != null && move.matches("[a-i][0-9][a-i][0-9]");
+    }
+
+    static String positionKey(String fen) {
         if (fen == null) return "";
         String trimmed = fen.trim();
         if (trimmed.isEmpty()) return "";
