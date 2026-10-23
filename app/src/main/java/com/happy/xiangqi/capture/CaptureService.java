@@ -29,6 +29,7 @@ import androidx.core.app.NotificationCompat;
 
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.core.Diagnostics;
+import com.happy.xiangqi.core.FlyknifeBook;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
@@ -391,7 +392,8 @@ public class CaptureService extends Service {
         Log.i(TAG, "advice " + best.chinese + " score=" + best.scoreText() + " depth=" + analysis.depth);
         if (overlay != null) {
             // The move itself becomes the caption; showAdvice leaves it up.
-            overlay.showAdvice(analysis);
+            String flyknifeHints = FlyknifeBook.formatHints(FlyknifeBook.find(this, fen));
+            overlay.showAdvice(analysis, flyknifeHints);
         }
         archive(reading, analysis, transcript, bmp, "auto");
     }
