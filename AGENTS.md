@@ -43,7 +43,9 @@ Run from the repo root with the Gradle wrapper.
   from every `test*` classpath so the desktop bindings register their own native library.
 - `tools/` — standalone Python analysis/reference scripts (`extract_templates.py`, `ref_engine.py`,
   `fit_grid.py`, ...). Not part of the Gradle build.
-- `app/src/main/assets/` — 32 piece templates + `templates.json`, and the ~50 MB `engine/pikafish.nnue`.
+- `app/src/main/assets/` — 32 piece templates + `templates.json`, the ~50 MB `engine/pikafish.nnue`,
+  and the optional `flyknife_book.json` opening hints (`docs/FLYKNIFE_BOOK.md`; ships empty, so the
+  feature changes nothing visible until records are added).
 
 ## `app/src/test/resources/val/`: screenshots and their FEN sidecars
 
@@ -110,6 +112,10 @@ Run from the repo root with the Gradle wrapper.
   a move that leaves the generals facing, so a rook moving diagonally or a zero-length move would
   pass. `UciTest` pins this, and `EngineRecommendationTest` runs a real desktop Pikafish when one is
   installed (it skips otherwise, since CI ships no host engine).
+- Flyknife book hints pass the same gate: `FlyknifeBook.select` runs the recorded move through
+  `Uci.toMove` against the **recognised** position and drops the record when it is not legal, so a
+  typo in the asset can never put an impossible move on screen. `FlyknifeBookTest` pins that (a
+  rook moving diagonally is the case that slips past `isLegal`).
 - `lint` is intentionally disabled; don't re-enable it to "fix" the build.
 
 ## CI
