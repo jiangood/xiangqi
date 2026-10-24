@@ -1,206 +1,132 @@
 package com.happy.xiangqi.core;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.util.Log;
 
+import com.happy.xiangqi.engine.Notation;
 import com.happy.xiangqi.engine.Position;
 import com.happy.xiangqi.engine.Uci;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * Optional position-keyed flyknife/opening hints.
+ * Position-keyed opening hints out of the SQLite book shipped in the APK.
  *
- * <p>Keys use the first two FEN fields (piece placement and side to move); move counters do not
- * affect the position. A record is only shown when its move is really playable in the position
- * that was just read: membership in {@link Position#legalMoves()} via {@link Uci#toMove}, the same
- * gate every engine recommendation passes. A book record is a repertoire hint, not proof of a
- * good move, so it can never turn a typo (or a wrapping move) into a suggestion the player cannot
- * make.
+ * <p>The book is keyed by {@link Position#hash()}, a 64-bit Zobrist value over the board and the
+ * side to move: move counters are not part of it, so the same position is found however it was
+ * reached. Rows hold coordinate moves only; the Chinese notation is rendered here, at lookup
+ * time, from {@link Notation} — one copy of the notation rules, and no duplicated text in the
+ * asset.
  *
- * <p>The asset intentionally starts empty: add only records whose source and redistribution
- * licence have been checked. A missing, empty or malformed book leaves engine advice untouched.
+ * <p>A row is only shown when its move is really playable in the position that was just read:
+ * membership in {@link Position#legalMoves()} via {@link Uci#toMove}, the same gate every engine
+ * recommendation passes. A book record is a repertoire hint, not proof of a good move, so it can
+ * never turn a typo (or a wrapping move) into a suggestion the player cannot make.
  *
- * <p>{@link #parse}, {@link #select} and {@link #formatHints} are pure so the JVM tests can
- * exercise them; only {@link #load} reads the asset. This is the same split as {@link Uci}, which
- * lives outside {@code PikafishEngine} for exactly that reason.
+ * <p>The asset is derived from the Chinese Chess Practical Dataset (CCPD), CC BY 4.0; the
+ * attribution and the licence travel inside the file in its {@code meta} and {@code books}
+ * tables. {@link #attribution} reads them back for the UI. A missing, stale or unreadable book
+ * leaves engine advice untouched.
+ *
+ * <p>{@link #rank} and {@link #formatHints} are pure so the JVM tests can exercise the gate and
+ * the caption; only {@link #find} touches the file system and SQLite.
  */
 public final class FlyknifeBook {
 
-    /** Schema version understood by {@link #parse}; anything else is ignored as a whole. */
+    /** Schema version understood by this reader; anything else is ignored as a whole. */
     public static final int FORMAT_VERSION = 1;
 
     /** How many matching records are shown; the floating caption is small. */
     public static final int MAX_HINTS = 3;
 
-    private static final String ASSET = "flyknife_book.json";
+    private static final String ASSET = "opening_book.db";
     private static final String TAG = "FlyknifeBook";
 
-    /** Parsed once per process: the asset ships with the APK and cannot change at runtime. */
-    private static List<Hint> cached;
+    /** Best first, one row per distinct move. */
+    private static final String QUERY =
+            "select move from entries where hash = cast(? as integer) order by weight desc limit "
+                    + MAX_HINTS;
+
+    /** Opened once per process: the asset cannot change while the app is installed. */
+    private static SQLiteDatabase cached;
+    private static boolean attempted;
+    private static String attribution = "";
 
     private FlyknifeBook() {
     }
 
-    /** One book record, already validated for shape and provenance. */
+    /** One book record, already checked for legality in the position being looked at. */
     public static final class Hint {
-        /** FEN piece placement + side to move; the position the record applies to. */
-        final String key;
         public final String move;
         public final String notation;
-        public final String name;
-        public final String source;
-        public final String license;
 
-        Hint(String key, String move, String notation, String name, String source, String license) {
-            this.key = key;
+        Hint(String move, String notation) {
             this.move = move;
             this.notation = notation;
-            this.name = name;
-            this.source = source;
-            this.license = license;
         }
 
         public String displayText() {
-            StringBuilder out = new StringBuilder("飞刀库：");
-            if (!notation.isEmpty()) {
-                out.append(notation);
-            } else {
-                out.append(move);
-            }
-            if (!name.isEmpty()) {
-                out.append("（").append(name).append("）");
-            }
-            return out.toString();
-        }
-    }
-
-    /**
-     * The book shipped in the APK. Empty when the asset is absent, empty or malformed; the
-     * failure is logged once and never escapes, because hints are optional.
-     */
-    public static List<Hint> load(Context context) {
-        synchronized (FlyknifeBook.class) {
-            if (cached != null) {
-                return cached;
-            }
-            List<Hint> hints = Collections.emptyList();
-            try (InputStream input = context.getAssets().open(ASSET);
-                 BufferedReader reader = new BufferedReader(
-                         new InputStreamReader(input, StandardCharsets.UTF_8))) {
-                StringBuilder text = new StringBuilder();
-                char[] buffer = new char[4096];
-                int n;
-                while ((n = reader.read(buffer)) >= 0) {
-                    text.append(buffer, 0, n);
-                }
-                hints = Collections.unmodifiableList(parse(text.toString()));
-            } catch (Exception e) {
-                Log.w(TAG, "cannot read " + ASSET + "; engine advice is unaffected", e);
-            }
-            cached = hints;
-            return hints;
+            return "飞刀库：" + (notation.isEmpty() ? move : notation);
         }
     }
 
     /** Hints for the position {@code fen}, after the legality gate and the display cap. */
     public static List<Hint> find(Context context, String fen) {
-        return select(load(context), fen);
-    }
-
-    /**
-     * Parse the book JSON into usable records. Skipped records are logged with their index so a
-     * missing hint can be traced back to the typo that caused it; a bad {@code formatVersion}
-     * discards the whole book rather than reading it with the wrong schema.
-     */
-    public static List<Hint> parse(String json) {
-        if (json == null || json.trim().isEmpty()) {
-            return Collections.emptyList();
-        }
-        try {
-            JSONObject root = new JSONObject(json);
-            int version = root.optInt("formatVersion", 0);
-            if (version != FORMAT_VERSION) {
-                Log.w(TAG, "unsupported flyknife formatVersion " + version + "; book ignored");
-                return Collections.emptyList();
-            }
-            JSONArray entries = root.optJSONArray("entries");
-            if (entries == null) {
-                return Collections.emptyList();
-            }
-            List<Hint> hints = new ArrayList<>();
-            for (int i = 0; i < entries.length(); i++) {
-                JSONObject item = entries.optJSONObject(i);
-                if (item == null) {
-                    Log.w(TAG, "entry " + i + " is not an object; skipped");
-                    continue;
-                }
-                String key = positionKey(item.optString("fen", ""));
-                String move = item.optString("move", "").trim();
-                String source = item.optString("source", "").trim();
-                String license = item.optString("license", "").trim();
-                if (key.isEmpty()) {
-                    Log.w(TAG, "entry " + i + " has no usable fen; skipped");
-                    continue;
-                }
-                if (!Uci.isMove(move)) {
-                    Log.w(TAG, "entry " + i + " has no coordinate move; skipped");
-                    continue;
-                }
-                if (source.isEmpty() || license.isEmpty()) {
-                    Log.w(TAG, "entry " + i + " has no source/licence; skipped");
-                    continue;
-                }
-                hints.add(new Hint(key, move,
-                        item.optString("notation", "").trim(),
-                        item.optString("name", "").trim(),
-                        source, license));
-            }
-            return hints;
-        } catch (Exception e) {
-            Log.w(TAG, "cannot parse the flyknife book; book ignored", e);
-            return Collections.emptyList();
-        }
-    }
-
-    /**
-     * The records for {@code fen}, keeping only those whose move is legal in that exact position.
-     * The position in the record is not trusted for legality: the recognised board is what the
-     * player is looking at, so that is what the move has to be playable in.
-     */
-    public static List<Hint> select(List<Hint> entries, String fen) {
-        String key = positionKey(fen);
-        if (key.isEmpty() || entries == null || entries.isEmpty()) {
-            return Collections.emptyList();
-        }
         Position pos = new Position();
         if (!pos.setFen(fen)) {
             return Collections.emptyList();
         }
-        List<Hint> matches = new ArrayList<>();
-        for (Hint hint : entries) {
-            if (!key.equals(hint.key)) {
+        SQLiteDatabase db = database(context);
+        if (db == null) {
+            return Collections.emptyList();
+        }
+        List<String> moves = new ArrayList<>();
+        try (Cursor cursor = db.rawQuery(QUERY, new String[] {Long.toString(pos.hash())})) {
+            while (cursor.moveToNext()) {
+                moves.add(cursor.getString(0));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "cannot read the opening book; engine advice is unaffected", e);
+            return Collections.emptyList();
+        }
+        return rank(moves, pos);
+    }
+
+    /**
+     * Turn book rows, best first, into hints: drop every move the position does not allow, render
+     * the notation, and keep at most {@link #MAX_HINTS}.
+     *
+     * <p>Pure, and the only place a row becomes something the player sees, so the JVM tests can
+     * pin the gate on a position the tests build themselves.
+     */
+    public static List<Hint> rank(List<String> moves, Position pos) {
+        if (moves == null || moves.isEmpty() || pos == null) {
+            return Collections.emptyList();
+        }
+        List<Hint> hints = new ArrayList<>();
+        for (String move : moves) {
+            Integer m = Uci.toMove(move, pos);
+            if (m == null) {
+                Log.w(TAG, "book move " + move + " is not legal here; skipped");
                 continue;
             }
-            if (Uci.toMove(hint.move, pos) == null) {
-                Log.w(TAG, "book move " + hint.move + " is not legal in " + key + "; skipped");
-                continue;
-            }
-            matches.add(hint);
-            if (matches.size() == MAX_HINTS) {
+            hints.add(new Hint(move, Notation.toChinese(pos, m)));
+            if (hints.size() == MAX_HINTS) {
                 break;
             }
         }
-        return matches;
+        return hints;
     }
 
     /** One "飞刀库：…" line per hint, or "" when there is nothing to show. */
@@ -218,19 +144,92 @@ public final class FlyknifeBook {
         return out.toString();
     }
 
-    /** Piece placement + side to move, so move counters and the " - - " fields do not matter. */
-    static String positionKey(String fen) {
-        if (fen == null) {
-            return "";
+    /**
+     * The book's own attribution line, read from the database. CC BY 4.0 requires the credit to
+     * reach the user, so this is what a settings screen shows next to the feature.
+     */
+    public static String attribution(Context context) {
+        database(context);
+        synchronized (FlyknifeBook.class) {
+            return attribution;
         }
-        String trimmed = fen.trim();
-        if (trimmed.isEmpty()) {
-            return "";
+    }
+
+    /**
+     * The book's read-only handle, or null when the asset is absent or not the schema this
+     * reader understands. The failure is logged once and never escapes: hints are optional.
+     */
+    private static SQLiteDatabase database(Context context) {
+        synchronized (FlyknifeBook.class) {
+            if (attempted) {
+                return cached;
+            }
+            attempted = true;
+            try {
+                File file = installedCopy(context);
+                SQLiteDatabase db = SQLiteDatabase.openDatabase(
+                        file.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+                String version = meta(db, "formatVersion");
+                if (!Integer.toString(FORMAT_VERSION).equals(version)) {
+                    Log.w(TAG, "unsupported opening book formatVersion " + version + "; book ignored");
+                    db.close();
+                    return null;
+                }
+                attribution = meta(db, "attribution");
+                cached = db;
+            } catch (Exception e) {
+                Log.w(TAG, "cannot open " + ASSET + "; engine advice is unaffected", e);
+            }
+            return cached;
         }
-        String[] fields = trimmed.split("\\s+");
-        if (fields.length < 2) {
-            return "";
+    }
+
+    private static String meta(SQLiteDatabase db, String key) {
+        try (Cursor cursor = db.rawQuery(
+                "select value from meta where key = ?", new String[] {key})) {
+            return cursor.moveToFirst() ? cursor.getString(0) : "";
         }
-        return fields[0] + " " + fields[1];
+    }
+
+    /**
+     * SQLite needs a real file, so the asset is copied into {@code filesDir} the first time and
+     * again after an upgrade. The APK stores {@code .db} uncompressed (see
+     * {@code androidResources.noCompress}), which lets the length in the archive be compared
+     * without reading the payload.
+     */
+    private static File installedCopy(Context context) throws IOException {
+        File dir = context.getFilesDir();
+        if (dir == null) {
+            throw new IOException("no files directory");
+        }
+        File out = new File(dir, ASSET);
+        long length = assetLength(context);
+        if (length > 0 && out.isFile() && out.length() == length) {
+            return out;
+        }
+        File tmp = new File(dir, ASSET + ".tmp");
+        try (InputStream in = context.getAssets().open(ASSET);
+             OutputStream os = new FileOutputStream(tmp)) {
+            byte[] buffer = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buffer)) >= 0) {
+                os.write(buffer, 0, n);
+            }
+        }
+        if (!tmp.renameTo(out) && !(out.delete() && tmp.renameTo(out))) {
+            throw new IOException("cannot install " + out);
+        }
+        return out;
+    }
+
+    /** Length of the asset in the APK, or -1 when it cannot be read without unpacking it. */
+    private static long assetLength(Context context) {
+        try (AssetFileDescriptor fd = context.getAssets().openFd(ASSET)) {
+            return fd.getLength();
+        } catch (FileNotFoundException e) {
+            return -1;
+        } catch (IOException e) {
+            return -1;
+        }
     }
 }

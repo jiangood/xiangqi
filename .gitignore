@@ -44,3 +44,8 @@ __pycache__/
 # repository (it is ~280 MB of real games). Red-at-top captures live under
 # images/2/. See README.
 /images/
+
+# A local copy of the CCPD dataset the opening-book generator reads
+# (`.gradlew :app:buildOpeningBook -Pccpd=ccpd/Dataset`). ~15 MB of PGN, fetched
+# with `gh repo clone Yvonne761/Chinese-Chess-Practical-Dataset ccpd`.
+/ccpd/

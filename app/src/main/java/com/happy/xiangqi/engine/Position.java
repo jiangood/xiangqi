@@ -204,6 +204,15 @@ public class Position {
         return h;
     }
 
+    /**
+     * Zobrist hash of the position, side to move included: the key the opening book is indexed
+     * by. {@code makeMove}/{@code unmakeMove} keep it in step, so the same position always
+     * produces the same value regardless of how it was reached or what the move counters say.
+     */
+    public long hash() {
+        return hash;
+    }
+
     public String fen() {
         StringBuilder sb = new StringBuilder();
         for (int r = 0; r < 10; r++) {
