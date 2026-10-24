@@ -180,6 +180,8 @@
 
 **1.0.29**：飞刀库从「空 JSON」换成真的有数据的开局库。`assets/flyknife_book.json`（一直是空的）删掉，换成 `assets/opening_book.db`（SQLite，3.5 MB，**APK 里按原样存放不压缩**）。键是 `Position.hash()` 的 64 位 Zobrist 值（盘面 + 行棋方，不含回合数），走法只存 UCI 坐标，中文着法在查询时用 `Notation.toChinese` 现算——同一套记谱规则只有一份实现，库里也不重复存文字。数据来自 CCPD（Chinese Chess Practical Dataset，CC BY 4.0）：54,854 个棋谱文件按前 16 手去重后剩 18,156 局，压出 72,246 个局面、87,355 行，每个局面按出现次数留前 3 手。悬浮窗和选图页命中时多一行「飞刀库：炮二平五」，最多 3 行；没命中就跟以前一样什么都不显示。存储的每一手在展示前仍要过 `Uci.toMove` / `Position.legalMoves()` 那道门槛，库里就算有写错的着法也绝不会出现在提示里。校验也进了 `:app:testDebugUnitTest`：`bookgen.OpeningBookAssetTest` 从初始局面重放那份 `.db`，要求走过的每一手在对应局面合法、初始局面必须给出「炮二平五」——这同时证明生成器和 App 用的是同一套 Zobrist 表。CC BY 4.0 要求署名，来源、许可和改动说明写在 `meta` / `books` 两张表里，运行时可用 `FlyknifeBook.attribution(Context)` 读出来；`docs/FLYKNIFE_BOOK.md` 里有 schema、重建命令（`:app:buildOpeningBook -Pccpd=<Dataset 目录>`）和完整的署名文字。想加长或加深：`-PmaxPly=20`、`-PtopMoves=4`，文件大小大致按手数线性增长。
 
+**1.0.30**：主界面设置区底部加一行开局库的署名。CC BY 4.0 要求署名以用户能看见的方式给出，之前只写在 `opening_book.db` 的 `meta` / `books` 表和 `docs/FLYKNIFE_BOOK.md` 里；现在主界面列出「Chinese Chess Practical Dataset (CCPD)，Yu-Han Tseng 与 Bo-Nian Chen，CC BY 4.0」，带上数据集仓库链接（可点），并注明本 App 做的改动（按前 16 手去重、每局面保留前 3 手）。本版没有其它改动。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。

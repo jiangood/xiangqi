@@ -135,6 +135,8 @@ Bo-Nian Chen, licensed under
   by Zobrist key instead of move text. No records were added from anywhere else.
 - The credit and licence are written into the `meta` and `books` tables of `opening_book.db` and
   are readable at runtime through `FlyknifeBook.attribution(Context)`.
+- They are also shown to the user: the last line of the main screen's settings block credits CCPD
+  and links the repository. CC BY asks for the credit to reach the user, not only the data file.
 
 ## Other sources researched
 
