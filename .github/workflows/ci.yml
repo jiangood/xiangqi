@@ -52,10 +52,15 @@ jobs:
         run: ls -l app/build/outputs/apk/debug/
 
       # Hand the sideloadable APK out of the run, so it does not have to be rebuilt locally
-      # just to get the file onto a phone.
+      # just to get the file onto a phone. This step is a convenience, not a gate: the APK is
+      # ~68 MB, so a run of pushes exhausts the account's artifact storage and upload then fails.
+      # Keeping the retention short and letting the step warn instead of fail keeps the job
+      # green when the real work (tests and the build) passed.
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: xiangqi-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 7

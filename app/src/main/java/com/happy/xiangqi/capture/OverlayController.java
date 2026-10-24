@@ -197,6 +197,11 @@ public class OverlayController {
      * on a single line rather than wrapping.
      */
     public void showAdvice(Analysis analysis) {
+        showAdvice(analysis, "");
+    }
+
+    /** Show engine advice plus optional position-matched flyknife book hints. */
+    public void showAdvice(Analysis analysis, String flyknifeHints) {
         MoveAdvice best = analysis.best;
         if (best == null || best.chinese == null || best.chinese.isEmpty()) {
             showMessage("引擎没有给出走法");
@@ -207,6 +212,9 @@ public class OverlayController {
         MoveAdvice alt = firstAlternative(analysis);
         if (alt != null) {
             sb.append("　备选：").append(alt.chinese).append(' ').append(alt.scoreText());
+        }
+        if (flyknifeHints != null && !flyknifeHints.isEmpty()) {
+            sb.append('\n').append(flyknifeHints);
         }
         if (analysis.fen != null && !analysis.fen.isEmpty() && settings.isShowFen()) {
             sb.append('\n');

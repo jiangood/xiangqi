@@ -150,4 +150,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Desktop OpenCV with Windows/macOS/Linux natives bundled, for the JVM recognition tests.
     testImplementation("org.openpnp:opencv:4.9.0-0")
+    // android.jar only carries org.json stubs (unitTests.isReturnDefaultValues makes them
+    // return null instead of throwing), so the JVM tests need the real parser to read the
+    // flyknife book the way the app does.
+    testImplementation("org.json:json:20240303")
 }
