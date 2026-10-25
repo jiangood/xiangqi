@@ -55,8 +55,11 @@ public final class FlyknifeBook {
 
     /** Best first, one row per distinct move. */
     private static final String QUERY =
-            "select move from entries where hash = cast(? as integer) order by weight desc limit "
-                    + MAX_HINTS;
+            "select move, weight, total from entries where hash = cast(? as integer) "
+                    + "order by weight desc limit " + MAX_HINTS;
+
+    /** Below this many games a percentage is noise, so it is left off the caption. */
+    private static final int MIN_SAMPLE = 5;
 
     /** Opened once per process: the asset cannot change while the app is installed. */
     private static SQLiteDatabase cached;
@@ -66,18 +69,52 @@ public final class FlyknifeBook {
     private FlyknifeBook() {
     }
 
+    /** One book row as stored: a move, how often it was played here, and how many games saw it. */
+    public static final class BookMove {
+        public final String move;
+        public final int weight;
+        public final int total;
+
+        public BookMove(String move, int weight, int total) {
+            this.move = move;
+            this.weight = weight;
+            this.total = total;
+        }
+    }
+
     /** One book record, already checked for legality in the position being looked at. */
     public static final class Hint {
         public final String move;
         public final String notation;
+        public final int weight;
+        public final int total;
 
-        Hint(String move, String notation) {
+        Hint(String move, String notation, int weight, int total) {
             this.move = move;
             this.notation = notation;
+            this.weight = weight;
+            this.total = total;
+        }
+
+        /**
+         * How often this move was played in the stored games for this position, in whole percent,
+         * or 0 when too few games back it to say anything.
+         */
+        public int share() {
+            if (total < MIN_SAMPLE || weight <= 0) {
+                return 0;
+            }
+            return Math.max(1, Math.round(100f * weight / total));
         }
 
         public String displayText() {
-            return "飞刀库：" + (notation.isEmpty() ? move : notation);
+            StringBuilder out = new StringBuilder("飞刀库：")
+                    .append(notation.isEmpty() ? move : notation);
+            int share = share();
+            if (share > 0) {
+                out.append(' ').append(share).append('%');
+            }
+            return out.toString();
         }
     }
 
@@ -91,16 +128,16 @@ public final class FlyknifeBook {
         if (db == null) {
             return Collections.emptyList();
         }
-        List<String> moves = new ArrayList<>();
+        List<BookMove> rows = new ArrayList<>();
         try (Cursor cursor = db.rawQuery(QUERY, new String[] {Long.toString(pos.hash())})) {
             while (cursor.moveToNext()) {
-                moves.add(cursor.getString(0));
+                rows.add(new BookMove(cursor.getString(0), cursor.getInt(1), cursor.getInt(2)));
             }
         } catch (Exception e) {
             Log.w(TAG, "cannot read the opening book; engine advice is unaffected", e);
             return Collections.emptyList();
         }
-        return rank(moves, pos);
+        return rank(rows, pos);
     }
 
     /**
@@ -110,18 +147,18 @@ public final class FlyknifeBook {
      * <p>Pure, and the only place a row becomes something the player sees, so the JVM tests can
      * pin the gate on a position the tests build themselves.
      */
-    public static List<Hint> rank(List<String> moves, Position pos) {
-        if (moves == null || moves.isEmpty() || pos == null) {
+    public static List<Hint> rank(List<BookMove> rows, Position pos) {
+        if (rows == null || rows.isEmpty() || pos == null) {
             return Collections.emptyList();
         }
         List<Hint> hints = new ArrayList<>();
-        for (String move : moves) {
-            Integer m = Uci.toMove(move, pos);
+        for (BookMove row : rows) {
+            Integer m = Uci.toMove(row.move, pos);
             if (m == null) {
-                Log.w(TAG, "book move " + move + " is not legal here; skipped");
+                Log.w(TAG, "book move " + row.move + " is not legal here; skipped");
                 continue;
             }
-            hints.add(new Hint(move, Notation.toChinese(pos, m)));
+            hints.add(new Hint(row.move, Notation.toChinese(pos, m), row.weight, row.total));
             if (hints.size() == MAX_HINTS) {
                 break;
             }

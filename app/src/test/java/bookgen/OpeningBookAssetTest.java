@@ -41,8 +41,8 @@ public class OpeningBookAssetTest {
             "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1";
     private static final File DB = new File("app/src/main/assets/opening_book.db");
 
-    /** hash -> moves, best first; the order the reader relies on. */
-    private static final Map<Long, List<String>> BOOK = new HashMap<>();
+    /** hash -> rows, best first; the order the reader relies on. */
+    private static final Map<Long, List<FlyknifeBook.BookMove>> BOOK = new HashMap<>();
     private static final Map<String, String> META = new LinkedHashMap<>();
 
     @BeforeClass
@@ -57,10 +57,11 @@ public class OpeningBookAssetTest {
                 }
             }
             try (ResultSet rows = st.executeQuery(
-                    "select hash, move from entries order by hash, weight desc")) {
+                    "select hash, move, weight, total from entries order by hash, weight desc")) {
                 while (rows.next()) {
                     BOOK.computeIfAbsent(rows.getLong(1), k -> new ArrayList<>())
-                            .add(rows.getString(2));
+                            .add(new FlyknifeBook.BookMove(
+                                    rows.getString(2), rows.getInt(3), rows.getInt(4)));
                 }
             }
         }
@@ -93,19 +94,22 @@ public class OpeningBookAssetTest {
     public void theStartPositionKnowsTheCentralCannon() {
         Position pos = new Position();
         assertTrue(pos.setFen(START));
-        List<String> moves = BOOK.get(pos.hash());
-        assertNotNull("the book has no row for the initial position", moves);
-        List<FlyknifeBook.Hint> hints = FlyknifeBook.rank(moves, pos);
+        List<FlyknifeBook.BookMove> rows = BOOK.get(pos.hash());
+        assertNotNull("the book has no row for the initial position", rows);
+        List<FlyknifeBook.Hint> hints = FlyknifeBook.rank(rows, pos);
         assertFalse(hints.isEmpty());
         assertEquals("h2e2", hints.get(0).move);
         assertEquals("炮二平五", hints.get(0).notation);
+        assertTrue("share " + hints.get(0).share(), hints.get(0).share() > 10);
     }
 
     @Test
     public void everyStoredMoveIsACoordinatePair() {
-        for (List<String> moves : BOOK.values()) {
-            for (String move : moves) {
-                assertTrue("not a coordinate move: " + move, Uci.isMove(move));
+        for (List<FlyknifeBook.BookMove> rows : BOOK.values()) {
+            for (FlyknifeBook.BookMove row : rows) {
+                assertTrue("not a coordinate move: " + row.move, Uci.isMove(row.move));
+                assertTrue("weight " + row.weight + " of " + row.total,
+                        row.weight > 0 && row.weight <= row.total);
             }
         }
     }
@@ -115,12 +119,12 @@ public class OpeningBookAssetTest {
      * rows. Every move on the way must be legal where it is stored, and every row reached must be
      * consumed exactly once.
      *
-     * <p>Only about a third of the rows are replayable, because each position keeps its three
-     * most-played moves: a position that is only reachable through a move the cap cut has no
-     * parent edge to walk in from. Those rows are not dead weight — the app looks a position up
-     * by hash from the recognised board, whatever path led there — but the file stores hashes
-     * rather than boards, so they cannot be replayed here. They are covered twice over instead:
-     * the generator only writes a move after {@code Position.legalMoves()} produced it, and
+     * <p>Only part of the book is replayable, because each position keeps its three most-played
+     * moves: a position that is only reachable through a move the cap cut has no parent edge to
+     * walk in from. Those rows are not dead weight — the app looks a position up by hash from the
+     * recognised board, whatever path led there — but the file stores hashes rather than boards,
+     * so they cannot be replayed here. They are covered twice over instead: the generator only
+     * writes a move after {@code Position.legalMoves()} produced it, and
      * {@link FlyknifeBook#rank} re-checks every move before it can reach the caption.
      */
     @Test
@@ -139,9 +143,9 @@ public class OpeningBookAssetTest {
     private static int rowsOf(Set<Long> visited) {
         int total = 0;
         for (Long hash : visited) {
-            List<String> moves = BOOK.get(hash);
-            if (moves != null) {
-                total += moves.size();
+            List<FlyknifeBook.BookMove> rows = BOOK.get(hash);
+            if (rows != null) {
+                total += rows.size();
             }
         }
         return total;
@@ -152,14 +156,14 @@ public class OpeningBookAssetTest {
         if (!visited.add(hash)) {
             return;
         }
-        List<String> moves = BOOK.get(hash);
+        List<FlyknifeBook.BookMove> moves = BOOK.get(hash);
         if (moves == null) {
             return;
         }
         reached[0]++;
-        for (String move : moves) {
-            Integer m = Uci.toMove(move, pos);
-            assertNotNull("book move " + move + " is not legal in "
+        for (FlyknifeBook.BookMove row : moves) {
+            Integer m = Uci.toMove(row.move, pos);
+            assertNotNull("book move " + row.move + " is not legal in "
                     + pos.fen().split(" ")[0], m);
             rows[0]++;
             pos.makeMove(m);

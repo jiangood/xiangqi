@@ -32,14 +32,33 @@ public class FlyknifeBookTest {
         return pos;
     }
 
+    /** A stored row: 10 of 20 games played this move, enough to show a share. */
+    private static FlyknifeBook.BookMove row(String uci) {
+        return new FlyknifeBook.BookMove(uci, 10, 20);
+    }
+
     @Test
     public void aLegalMoveBecomesAHintInChineseNotation() {
         List<FlyknifeBook.Hint> hints = FlyknifeBook.rank(
-                Collections.singletonList("h2e2"), start());
+                Collections.singletonList(row("h2e2")), start());
         assertEquals(1, hints.size());
         assertEquals("h2e2", hints.get(0).move);
         assertEquals("炮二平五", hints.get(0).notation);
-        assertEquals("飞刀库：炮二平五", hints.get(0).displayText());
+        assertEquals("飞刀库：炮二平五 50%", hints.get(0).displayText());
+    }
+
+    /**
+     * The share is what makes the hint useful rather than merely true: 45% of games chose this
+     * move, so a player who follows it is playing the main line, not a curiosity.
+     */
+    @Test
+    public void theShareRoundsToAWholePercent() {
+        assertEquals(45, new FlyknifeBook.Hint("h2e2", "炮二平五", 9056, 20099).share());
+        assertEquals(1, new FlyknifeBook.Hint("h2e2", "炮二平五", 1, 10000).share());
+        // Too few games to say anything: the caption shows no percentage at all.
+        FlyknifeBook.Hint thin = new FlyknifeBook.Hint("h2e2", "炮二平五", 2, 4);
+        assertEquals(0, thin.share());
+        assertEquals("飞刀库：炮二平五", thin.displayText());
     }
 
     /**
@@ -49,17 +68,17 @@ public class FlyknifeBookTest {
      */
     @Test
     public void aMoveThePositionDoesNotAllowIsDropped() {
-        assertEquals(0, FlyknifeBook.rank(Collections.singletonList("a0b1"), start()).size());
+        assertEquals(0, FlyknifeBook.rank(Collections.singletonList(row("a0b1")), start()).size());
         // The red rook has its own pawn at a3 in the start position.
-        assertEquals(0, FlyknifeBook.rank(Collections.singletonList("a0a3"), start()).size());
+        assertEquals(0, FlyknifeBook.rank(Collections.singletonList(row("a0a3")), start()).size());
         // Nothing is on that square to begin with.
-        assertEquals(0, FlyknifeBook.rank(Collections.singletonList("e4e5"), start()).size());
+        assertEquals(0, FlyknifeBook.rank(Collections.singletonList(row("e4e5")), start()).size());
     }
 
     @Test
     public void aBadRowDoesNotHideTheGoodOnesAfterIt() {
         List<FlyknifeBook.Hint> hints = FlyknifeBook.rank(
-                Arrays.asList("zz9z9", "a0b1", "h2e2"), start());
+                Arrays.asList(row("zz9z9"), row("a0b1"), row("h2e2")), start());
         assertEquals(1, hints.size());
         assertEquals("炮二平五", hints.get(0).notation);
     }
@@ -68,7 +87,8 @@ public class FlyknifeBookTest {
     public void theCaptionShowsOnlyAFewHints() {
         // Five rook moves that are all legal in the start position.
         List<FlyknifeBook.Hint> hints = FlyknifeBook.rank(
-                Arrays.asList("a0a1", "a0a2", "i0i1", "i0i2", "h2e2"), start());
+                Arrays.asList(row("a0a1"), row("a0a2"), row("i0i1"), row("i0i2"), row("h2e2")),
+                start());
         assertEquals(FlyknifeBook.MAX_HINTS, hints.size());
     }
 
@@ -76,7 +96,7 @@ public class FlyknifeBookTest {
     public void nothingToShowIsEmptyNotAnException() {
         assertEquals(0, FlyknifeBook.rank(null, start()).size());
         assertEquals(0, FlyknifeBook.rank(Collections.emptyList(), start()).size());
-        assertEquals(0, FlyknifeBook.rank(Collections.singletonList("h2e2"), null).size());
+        assertEquals(0, FlyknifeBook.rank(Collections.singletonList(row("h2e2")), null).size());
         assertEquals("", FlyknifeBook.formatHints(null));
         assertEquals("", FlyknifeBook.formatHints(Collections.emptyList()));
     }
@@ -84,7 +104,8 @@ public class FlyknifeBookTest {
     @Test
     public void formattingJoinsOneLinePerHint() {
         List<FlyknifeBook.Hint> hints = FlyknifeBook.rank(
-                Arrays.asList("h2e2", "b2e2"), start());
-        assertEquals("飞刀库：炮二平五\n飞刀库：炮八平五", FlyknifeBook.formatHints(hints));
+                Arrays.asList(row("h2e2"), row("b2e2")), start());
+        assertEquals("飞刀库：炮二平五 50%\n飞刀库：炮八平五 50%",
+                FlyknifeBook.formatHints(hints));
     }
 }

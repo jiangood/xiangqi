@@ -256,6 +256,21 @@ public class ShotActivity extends AppCompatActivity {
                     return;
                 }
 
+                // Recognition is done and the search has not started yet: put the book answer on
+                // the page now instead of after depth 16, which is the difference between ~100 ms
+                // and 1.4 s on a screenshot. The final result replaces this block, and the same
+                // lines come back with the recommendation (the lookup is one primary-key query).
+                String hints = FlyknifeBook.formatHints(FlyknifeBook.find(this, read.toFen()));
+                if (!hints.isEmpty()) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        status.setText("引擎分析中…");
+                        advice.setText(hints + "\n引擎思考中…");
+                    });
+                }
+
                 // The engine was started in onCreate; this only waits if it is still coming up.
                 ensureEngineStarted();
                 PikafishEngine eng = engine;

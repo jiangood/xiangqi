@@ -27,19 +27,24 @@ create table meta (key text primary key, value text not null);
 create table books (id integer primary key, name text not null, kind text not null,
                     source text not null, license text not null, attribution text not null);
 create table entries (hash integer not null, move text not null, weight integer not null,
-                      ply integer not null, primary key (hash, move)) without rowid;
+                      total integer not null, ply integer not null,
+                      primary key (hash, move)) without rowid;
 create index entries_by_move on entries (move);
 ```
 
 - `entries.hash` — `Position.hash()` of the position **before** `move`.
 - `entries.move` — Pikafish/UCI coordinate notation (`a`–`i`, rank `0`–`9`, rank 0 being red's
   back rank), the same form `Uci.toMove` accepts.
-- `entries.weight` — how many de-duplicated games played this move here. Higher is more common.
-- `entries.ply` — the ply the move was first seen at; `0` is the opening move. The generator caps
-  this at 16, so a position deeper than the opening is not in the book.
+- `entries.weight` — how many de-duplicated records played this move here. Higher is more common.
+- `entries.total` — how many records reached this position at all, including the moves the
+  three-move cap cut. `weight / total` is the share shown on screen, which is only honest because
+  the denominator counts everything, not just the rows that were kept.
+- `entries.ply` — the distance from the record's own starting position (`0` is its first move).
+  For a game from the initial position that is the opening move number; for a midgame or endgame
+  diagram it is how far into the record the position first appears.
 - `meta` — `formatVersion` (`1`), `generator`, `generated`, `source`, `license`, `attribution`,
-  and the parameters the file was built with (`maxPly`, `topMoves`, `games`, `duplicateGames`,
-  `rows`).
+  the directories it read (`subsets`), and the parameters the file was built with (`maxPly`,
+  `topMoves`, `games`, `duplicateGames`, `positions`, `rows`).
 
 `formatVersion` must be `1`; any other value makes the app ignore the whole book rather than read
 it with the wrong schema.
@@ -47,11 +52,25 @@ it with the wrong schema.
 ## How a lookup works
 
 1. `FlyknifeBook.find(context, fen)` parses the recognised position and takes `Position.hash()`.
-2. One query returns up to three moves for that hash, most played first.
+2. One query returns up to three moves for that hash, most played first, with the two counts.
 3. `FlyknifeBook.rank` drops every move that is not in `Position.legalMoves()` (through
    `Uci.toMove`) and renders the notation with `Notation.toChinese` — the Chinese text is **not**
    stored, so there is one copy of the notation rules and no duplicated text in the asset.
-4. A record whose move is not playable in the recognised position is dropped, so a typo can never
+4. The caption shows the move and its share of the stored games:
+
+   ```
+   推荐：炮二平五 +0.3
+   飞刀库：炮二平五 50%
+   飞刀库：兵七进一 18%
+   飞刀库：相三进五 12%
+   ```
+
+   A share is omitted below five games, where it would be noise rather than information.
+5. The book line is shown **before** the search finishes: recognition takes ~100 ms and the
+   engine 0.3–1.3 s at depth 16, so on a hit the caption says `飞刀库：炮二平五 50%` / `引擎思考中…`
+   straight away and replaces it with the recommendation when the search lands. The engine is
+   never skipped — the book is a repertoire hint, not a substitute for the analysis.
+6. A record whose move is not playable in the recognised position is dropped, so a typo can never
    produce an impossible hint. Records are capped at three per position, because the floating
    caption is small.
 
@@ -77,12 +96,18 @@ gh repo clone Yvonne761/Chinese-Chess-Practical-Dataset ccpd
 .\gradlew.bat :app:buildOpeningBook -Pccpd="ccpd/Dataset" -PmaxPly=20 -PtopMoves=4
 ```
 
-It reads `<ccpd>/開局` and `<ccpd>/對局`, decodes the Big5 bodies, replays every record, then:
+It reads every record it can parse under `開局`, `對局`, `中局`, `全盤戰術` and `殘局`. Records that
+open with a `FEN` header (the midgame and endgame subsets) start from that diagram instead of the
+initial position — that is what lets the book answer a position in the middle of a game, which is
+where a player actually needs it. Then it:
 
-- drops records that do not start from the initial position or are shorter than six plies;
-- de-duplicates on the first `maxPly` tokens, so the ~53 % of the corpus that repeats a game does
-  not inflate the weights;
-- keeps the top `topMoves` moves per position by weight;
+- decodes the Big5 bodies and drops records whose `FEN` header will not parse or that are shorter
+  than six plies;
+- de-duplicates on the starting position plus the first `maxPly` moves, so the ~65 % of the corpus
+  that repeats a record does not inflate the weights, while two games that merely share an opening
+  still count separately;
+- keeps the top `topMoves` moves per position by weight, and records the total that reached the
+  position for the share;
 - writes `app/src/main/assets/opening_book.db` and vacuums it.
 
 The CCPD bodies are Big5, not UTF-8, and `tar.exe` mangles the CJK directory names — unzip with
@@ -92,13 +117,15 @@ Python's `tarfile` if you download an archive instead of cloning.
 
 | | |
 |---|---|
-| games read / kept | 54,854 files / 18,156 after de-duplication |
-| positions | 72,246 |
-| rows (position + move) | 87,355 |
-| file | **3.5 MB**, uncompressed in the APK |
+| records read / kept | 58,338 files / 20,099 after de-duplication |
+| positions | 95,564 |
+| rows (position + move) | 110,873 |
+| every distinct move in the book | 1,918 |
+| file | **4.5 MB**, uncompressed in the APK |
 
-Deeper caps grow it roughly linearly in plies: a 24-ply book was ~2.4× the rows in the prototype
-measurement, which is past what is worth shipping.
+`-PmaxPly=16` shrinks it to about 3.5 MB and loses the deeper half of the repertoire; going past
+24 plies adds rows that almost never match a real game, because a midgame position is close to
+unique.
 
 ## Validation
 
@@ -112,11 +139,21 @@ measurement, which is past what is worth shipping.
 - `com.happy.xiangqi.core.FlyknifeBookTest` — the pure half: the legality gate, the cap, the
   notation, and the caption formatting.
 
-Only about a third of the rows are replayable from the start, because each position keeps its
-three most-played moves: a position that is only reachable through a move the cap cut has no
-parent edge to walk in from. Those rows are still useful — the app looks a position up by hash
-from the recognised board, whatever path led there — and they are gated again at runtime before
-anything is displayed.
+Only part of the book is replayable from the start, because each position keeps its three
+most-played moves: a position that is only reachable through a move the cap cut has no parent
+edge to walk in from. Those rows are still useful — the app looks a position up by hash from the
+recognised board, whatever path led there — and they are gated again at runtime before anything
+is displayed.
+
+### How often it actually answers
+
+A position-keyed book is only as good as the repetition in the data. In the opening, positions
+repeat across thousands of games, so the hit rate is high; a position in the middle of a game is
+close to unique, so the midgame and endgame subsets mostly cover positions that will never come
+up again. Measured against the 16 real-device captures in `app/src/test/resources/val/`, the book
+answers **3 of 16** — the initial position (twice) and one midgame capture. That is the honest
+number, and it is why the midgame rows are capped at 24 plies rather than expanded further: they
+cost megabytes and almost never match.
 
 ## What a hint is not
 
