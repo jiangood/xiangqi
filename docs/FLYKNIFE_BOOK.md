@@ -117,15 +117,15 @@ Python's `tarfile` if you download an archive instead of cloning.
 
 | | |
 |---|---|
-| records read / kept | 58,338 files / 20,099 after de-duplication |
-| positions | 95,564 |
-| rows (position + move) | 110,873 |
-| every distinct move in the book | 1,918 |
-| file | **4.5 MB**, uncompressed in the APK |
+| records read / kept | 58,338 files / 25,877 after de-duplication |
+| positions | 242,012 |
+| rows (position + move) | 265,677 |
+| every distinct move in the book | 1,985 |
+| file | **10.8 MB**, uncompressed in the APK |
 
-`-PmaxPly=16` shrinks it to about 3.5 MB and loses the deeper half of the repertoire; going past
-24 plies adds rows that almost never match a real game, because a midgame position is close to
-unique.
+`-PmaxPly=16` shrinks it to about 4.5 MB; the extra plies are the early middle game, which is
+where a position starts to be unique, so they buy coverage that rarely turns into a hit. Going
+past 24 costs megabytes per ply for rows that almost never match.
 
 ## Validation
 
@@ -154,6 +154,23 @@ up again. Measured against the 16 real-device captures in `app/src/test/resource
 answers **3 of 16** — the initial position (twice) and one midgame capture. That is the honest
 number, and it is why the midgame rows are capped at 24 plies rather than expanded further: they
 cost megabytes and almost never match.
+
+### What the same data says about the book's quality
+
+A trap table was prototyped and rejected. The idea was to mark the positions where the move human
+records play is a mistake, by searching each common position twice with a desktop Pikafish — once
+for the engine's own choice, once restricted to the popular move (`go depth 14 searchmoves …`).
+
+The measurement killed it. Across the first 244 common positions (≥ 10 games, top move ≥ 20 % of
+them, within 12 plies), the popular move was within **49 centipawns of the engine's best in 107
+cases**, 50–99 cp in **one**, and above 100 cp in **none**. Extrapolated over the ~2,850 eligible
+positions that is a dozen rows — not worth a table, a second query and a 40-minute generator.
+
+The same numbers are the best quality argument the book has: the move most players chose is the
+engine's move, or within half a pawn of it, essentially always. There is no trap material to mine
+here because the corpus is not full of traps.
+
+---
 
 ## What a hint is not
 

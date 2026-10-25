@@ -45,7 +45,7 @@ Run from the repo root with the Gradle wrapper.
   `fit_grid.py`, ...). Not part of the Gradle build.
 - `app/src/main/assets/` — 32 piece templates + `templates.json`, the ~50 MB `engine/pikafish.nnue`,
   and `opening_book.db`, a position-keyed SQLite repertoire (openings plus midgame/endgame
-  diagrams, ~110k rows) built from CCPD (`docs/FLYKNIFE_BOOK.md` has the schema, the regeneration
+  diagrams, ~266k rows) built from CCPD (`docs/FLYKNIFE_BOOK.md` has the schema, the regeneration
   command and the CC BY 4.0 attribution).
 
 ## `app/src/test/resources/val/`: screenshots and their FEN sidecars

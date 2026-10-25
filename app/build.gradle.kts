@@ -6,8 +6,8 @@ plugins {
  * Version, in one place because the APK file name is built from it: a downloaded file should
  * say which build it is without anyone having to sha256 it.
  */
-val appVersionCode = 32
-val appVersionName = "1.0.31"
+val appVersionCode = 33
+val appVersionName = "1.0.32"
 
 android {
     namespace = "com.happy.xiangqi"
@@ -79,7 +79,7 @@ android {
         // PikafishEngine executes libpikafish.so as a child process out of
         // applicationInfo.nativeLibraryDir. AGP's default packaging leaves native libraries
         // inside the APK (android:extractNativeLibs="false"), so that directory holds no
-        // engine binary and every analyse reports "引擎文件缺失". Legacy packaging extracts
+        // engine binary and every analyse reports "寮曟搸鏂囦欢缂哄け". Legacy packaging extracts
         // the libraries to nativeLibraryDir at install time, which is what makes the
         // executable reachable.
         jniLibs {
@@ -184,7 +184,8 @@ tasks.register<JavaExec>("buildOpeningBook") {
     args = listOf(
         dataset ?: rootProject.file("ccpd").absolutePath,
         rootProject.file("app/src/main/assets/opening_book.db").absolutePath,
-        (project.findProperty("maxPly") ?: "16").toString(),
+        (project.findProperty("maxPly") ?: "24").toString(),
         (project.findProperty("topMoves") ?: "3").toString(),
     )
 }
+

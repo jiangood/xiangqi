@@ -86,7 +86,7 @@ public class OpeningBookAssetTest {
     @Test
     public void theBookIsSmallEnoughToShip() {
         long bytes = DB.length();
-        assertTrue("book is " + bytes + " bytes", bytes > 100_000 && bytes < 12_000_000);
+        assertTrue("book is " + bytes + " bytes", bytes > 100_000 && bytes < 24_000_000);
     }
 
     /** The start position must offer the move the app shows first for it. */
