@@ -49,3 +49,6 @@ __pycache__/
 # (`.gradlew :app:buildOpeningBook -Pccpd=ccpd/Dataset`). ~15 MB of PGN, fetched
 # with `gh repo clone Yvonne761/Chinese-Chess-Practical-Dataset ccpd`.
 /ccpd/
+
+# Local Android release signing key (provided to CI via GitHub Secrets).
+/release.jks
