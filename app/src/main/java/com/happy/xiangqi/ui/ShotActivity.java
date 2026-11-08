@@ -24,7 +24,6 @@ import androidx.exifinterface.media.ExifInterface;
 import com.happy.xiangqi.capture.BmpMat;
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.core.Diagnostics;
-import com.happy.xiangqi.core.FlyknifeBook;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
@@ -256,21 +255,6 @@ public class ShotActivity extends AppCompatActivity {
                     return;
                 }
 
-                // Recognition is done and the search has not started yet: put the book answer on
-                // the page now instead of after depth 16, which is the difference between ~100 ms
-                // and 1.4 s on a screenshot. The final result replaces this block, and the same
-                // lines come back with the recommendation (the lookup is one primary-key query).
-                String hints = FlyknifeBook.formatHints(FlyknifeBook.find(this, read.toFen()));
-                if (!hints.isEmpty()) {
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) {
-                            return;
-                        }
-                        status.setText("引擎分析中…");
-                        advice.setText(hints + "\n引擎思考中…");
-                    });
-                }
-
                 // The engine was started in onCreate; this only waits if it is still coming up.
                 ensureEngineStarted();
                 PikafishEngine eng = engine;
@@ -374,10 +358,6 @@ public class ShotActivity extends AppCompatActivity {
             ab.append("    深度 ").append(analysis.depth);
             ab.append("    ").append(analysis.elapsedMs).append("ms\n");
             ab.append("引擎  ").append(analysis.engineName).append('\n');
-            String flyknifeHints = FlyknifeBook.formatHints(FlyknifeBook.find(this, read.toFen()));
-            if (!flyknifeHints.isEmpty()) {
-                ab.append(flyknifeHints).append('\n');
-            }
             adviceText = ab.toString();
         }
 

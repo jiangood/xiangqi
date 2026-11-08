@@ -6,8 +6,8 @@ plugins {
  * Version, in one place because the APK file name is built from it: a downloaded file should
  * say which build it is without anyone having to sha256 it.
  */
-val appVersionCode = 33
-val appVersionName = "1.0.32"
+val appVersionCode = 34
+val appVersionName = "1.0.33"
 
 android {
     namespace = "com.happy.xiangqi"
@@ -67,12 +67,6 @@ android {
     }
     buildFeatures {
         viewBinding = true
-    }
-    androidResources {
-        // The opening book is a SQLite file the app copies out of the APK on first use.
-        // Compressing it would make `AssetManager.openFd` unusable, which is how the copy
-        // decides whether the installed file is still current after an upgrade.
-        noCompress += "db"
     }
     packaging {
         resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*")
@@ -162,30 +156,6 @@ dependencies {
     testImplementation("org.json:json:20240303")
     // The opening book is built and validated off-device: the generator writes SQLite, and the
     // asset test opens the shipped file the same way to check its schema and moves.
-    testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
 }
 
-/**
- * Regenerate `app/src/main/assets/opening_book.db` from a CCPD checkout.
- *
- *     .\gradlew.bat :app:buildOpeningBook -Pccpd="<Dataset dir>"
- *
- * The generator lives under `src/test/java/bookgen` so it compiles against the shipping engine
- * classes without dragging SQLite into the app: only the JVM toolchain needs the JDBC driver.
- */
-tasks.register<JavaExec>("buildOpeningBook") {
-    group = "build"
-    description = "Rebuild the opening book asset from CCPD game records."
-    dependsOn("compileDebugUnitTestJavaWithJavac")
-    classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
-    mainClass.set("bookgen.BookGenerator")
-    workingDir = rootProject.projectDir
-    val dataset = project.findProperty("ccpd")?.toString()
-    args = listOf(
-        dataset ?: rootProject.file("ccpd").absolutePath,
-        rootProject.file("app/src/main/assets/opening_book.db").absolutePath,
-        (project.findProperty("maxPly") ?: "24").toString(),
-        (project.findProperty("topMoves") ?: "3").toString(),
-    )
-}
 

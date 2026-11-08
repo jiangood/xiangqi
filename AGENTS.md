@@ -43,10 +43,8 @@ Run from the repo root with the Gradle wrapper.
   from every `test*` classpath so the desktop bindings register their own native library.
 - `tools/` — standalone Python analysis/reference scripts (`extract_templates.py`, `ref_engine.py`,
   `fit_grid.py`, ...). Not part of the Gradle build.
-- `app/src/main/assets/` — 32 piece templates + `templates.json`, the ~50 MB `engine/pikafish.nnue`,
-  and `opening_book.db`, a position-keyed SQLite repertoire (openings plus midgame/endgame
-  diagrams, ~266k rows) built from CCPD (`docs/FLYKNIFE_BOOK.md` has the schema, the regeneration
-  command and the CC BY 4.0 attribution).
+- `app/src/main/assets/` — 32 piece templates + `templates.json` and the ~50 MB
+  `engine/pikafish.nnue` network used by Pikafish.
 
 ## `app/src/test/resources/val/`: screenshots and their FEN sidecars
 
@@ -113,14 +111,6 @@ Run from the repo root with the Gradle wrapper.
   a move that leaves the generals facing, so a rook moving diagonally or a zero-length move would
   pass. `UciTest` pins this, and `EngineRecommendationTest` runs a real desktop Pikafish when one is
   installed (it skips otherwise, since CI ships no host engine).
-- Flyknife book hints pass the same gate: `FlyknifeBook.rank` runs each stored move through
-  `Uci.toMove` against the **recognised** position and drops it when it is not legal, so a typo in
-  the asset can never put an impossible move on screen. `FlyknifeBookTest` pins that (a rook moving
-  diagonally is the case that slips past `isLegal`). The book is keyed by `Position.hash()`, so
-  `bookgen.OpeningBookAssetTest` replays the shipped `.db` to prove the generator and the app
-  agree on the Zobrist tables; regenerate with `:app:buildOpeningBook -Pccpd=<Dataset dir>`. Hints
-  also carry the share of stored games that played the move (`weight / total`), so a stored move
-  is not just legal but says how common it is.
 - `lint` is intentionally disabled; don't re-enable it to "fix" the build.
 
 ## CI
