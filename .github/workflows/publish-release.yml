@@ -1,12 +1,15 @@
 name: Publish Android release
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version:
-        description: "App version to publish (without the v prefix)"
-        required: true
-        default: "1.0.33"
+        description: "App version to publish (without the v prefix; defaults to app/build.gradle.kts)"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -19,11 +22,12 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Verify requested version
+      - name: Resolve and verify version
         env:
-          VERSION: ${{ inputs.version }}
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           APP_VERSION="$(sed -n 's/^[[:space:]]*val appVersionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
+          VERSION="${REQUESTED_VERSION:-$APP_VERSION}"
           if [ "$APP_VERSION" != "$VERSION" ]; then
             echo "Requested version $VERSION does not match app version $APP_VERSION"
             exit 1
@@ -51,6 +55,10 @@ jobs:
         run: |
           APK="app/build/outputs/apk/debug/xiangqi-$APP_VERSION-debug.apk"
           test -f "$APK"
+          if gh release view "v$APP_VERSION" >/dev/null 2>&1; then
+            echo "Release v$APP_VERSION already exists; skipping duplicate publication."
+            exit 0
+          fi
           gh release create "v$APP_VERSION" "$APK" \
             --title "Xiangqi v$APP_VERSION" \
             --generate-notes
