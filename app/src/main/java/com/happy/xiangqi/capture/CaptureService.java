@@ -29,7 +29,6 @@ import androidx.core.app.NotificationCompat;
 
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.core.Diagnostics;
-import com.happy.xiangqi.core.FlyknifeBook;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
@@ -364,14 +363,8 @@ public class CaptureService extends Service {
             return;
         }
 
-        // The book answer is known as soon as the board is read, while the search still needs
-        // 0.3–1.3 s at depth 16. Show it now: in an opening position it is usually playable
-        // as-is, and the caption would otherwise spend the whole wait saying 思考中….
-        String bookHints = FlyknifeBook.formatHints(FlyknifeBook.find(this, fen));
         if (overlay != null) {
-            overlay.showBubble(bookHints.isEmpty()
-                    ? "思考中…"
-                    : bookHints + "\n引擎思考中…");
+            overlay.showBubble("引擎思考中…");
         }
         Analysis analysis = analyseWithRestart(eng, fen);
         if (analysis == null) {
@@ -399,7 +392,7 @@ public class CaptureService extends Service {
         if (overlay != null) {
             // The move itself becomes the caption; showAdvice leaves it up. The book lines were
             // already on screen a moment ago and stay under the recommendation.
-            overlay.showAdvice(analysis, bookHints);
+            overlay.showAdvice(analysis);
         }
         archive(reading, analysis, transcript, bmp, "auto");
     }

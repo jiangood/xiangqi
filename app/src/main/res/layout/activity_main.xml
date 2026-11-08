@@ -150,17 +150,5 @@
             android:textColor="#8A8A8A"
             android:textSize="12sp" />
 
-        <!-- CC BY 4.0 asks for the credit to be visible to the user, not only inside the data
-             file and the repository docs. The dataset is CCPD; the change made here is the
-             de-duplication and the 16-ply cap described in docs/FLYKNIFE_BOOK.md. -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:autoLink="web"
-            android:lineSpacingExtra="3dp"
-            android:text="开局库数据：Chinese Chess Practical Dataset (CCPD)，Yu-Han Tseng 与 Bo-Nian Chen，许可 CC BY 4.0（已按前 16 手去重、每局面保留前 3 手）。\nhttps://github.com/Yvonne761/Chinese-Chess-Practical-Dataset"
-            android:textColor="#6E6E6E"
-            android:textSize="11sp" />
     </LinearLayout>
 </ScrollView>
