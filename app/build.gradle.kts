@@ -6,8 +6,8 @@ plugins {
  * Version, in one place because the APK file name is built from it: a downloaded file should
  * say which build it is without anyone having to sha256 it.
  */
-val appVersionCode = 34
-val appVersionName = "1.0.33"
+val appVersionCode = 35
+val appVersionName = "1.0.34"
 
 android {
     namespace = "com.happy.xiangqi"
@@ -31,10 +31,15 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = rootProject.file("release.jks")
-            storePassword = "xiangqi2026"
-            keyAlias = "xiangqi"
-            keyPassword = "xiangqi2026"
+            // Signing credentials are supplied by GitHub Actions secrets.
+            val keystorePath = System.getenv("RELEASE_STORE_FILE")
+            val storePasswordValue = System.getenv("RELEASE_STORE_PASSWORD")
+            val keyAliasValue = System.getenv("RELEASE_KEY_ALIAS")
+            val keyPasswordValue = System.getenv("RELEASE_KEY_PASSWORD")
+            if (!keystorePath.isNullOrBlank()) storeFile = rootProject.file(keystorePath)
+            if (!storePasswordValue.isNullOrBlank()) storePassword = storePasswordValue
+            if (!keyAliasValue.isNullOrBlank()) keyAlias = keyAliasValue
+            if (!keyPasswordValue.isNullOrBlank()) keyPassword = keyPasswordValue
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
