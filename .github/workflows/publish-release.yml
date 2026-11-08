@@ -1,0 +1,56 @@
+name: Publish Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "App version to publish (without the v prefix)"
+        required: true
+        default: "1.0.33"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Verify requested version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          APP_VERSION="$(sed -n 's/^[[:space:]]*val appVersionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
+          if [ "$APP_VERSION" != "$VERSION" ]; then
+            echo "Requested version $VERSION does not match app version $APP_VERSION"
+            exit 1
+          fi
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="app/build/outputs/apk/debug/xiangqi-$APP_VERSION-debug.apk"
+          test -f "$APK"
+          gh release create "v$APP_VERSION" "$APK" \
+            --title "Xiangqi v$APP_VERSION" \
+            --generate-notes
