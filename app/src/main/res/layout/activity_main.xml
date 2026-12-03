@@ -138,7 +138,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="http://192.168.1.10:8765/analyse"
+            android:hint="http://192.168.1.10:8765"
             android:importantForAutofill="no"
             android:inputType="textUri"
             android:maxLines="1"
@@ -152,7 +152,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="服务端只收 FEN（约 60 字节），不上传截图；超时或出错时静默改用本机引擎。"
+            android:text="只填到端口即可，路径自动补 /analyse；只传 FEN（约 60 字节），不上传截图，出错时静默改用本机引擎。"
             android:textColor="#8A8A8A"
             android:textSize="12sp"
             android:visibility="gone" />

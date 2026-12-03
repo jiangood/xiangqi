@@ -43,9 +43,33 @@ public final class ServerEngine {
     }
 
     /**
+     * Complete what the user typed into a URL the client can POST to. People enter just
+     * {@code 192.168.1.10:8765}, so a missing scheme defaults to HTTP and a missing path becomes
+     * {@code /analyse}; a full URL is left alone. Package-private so the test can pin it.
+     */
+    static String resolveEndpoint(String endpoint) {
+        String url = endpoint == null ? "" : endpoint.trim();
+        if (url.isEmpty()) {
+            return url;
+        }
+        if (url.indexOf("://") < 0) {
+            url = "http://" + url;
+        }
+        int hostStart = url.indexOf("://") + 3;
+        while (url.length() > hostStart && url.endsWith("/")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        if (url.indexOf('/', hostStart) < 0) {
+            url += "/analyse";
+        }
+        return url;
+    }
+
+    /**
      * Ask the server endpoint for a search of {@code fen}.
      *
-     * @param endpoint full URL such as {@code http://192.168.1.10:8765/analyse}
+     * @param endpoint server base URL such as {@code http://192.168.1.10:8765}, or a full
+     *                 {@code .../analyse} URL; a bare host/port is completed here
      * @throws IllegalStateException on any transport, protocol or legality failure
      */
     public static Analysis analyse(String endpoint, String fen, int depth, int multiPv) {
@@ -59,10 +83,11 @@ public final class ServerEngine {
             throw new IllegalStateException("服务端请求构造失败：" + e.getMessage(), e);
         }
         byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+        String url = resolveEndpoint(endpoint);
 
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(endpoint).openConnection();
+            connection = (HttpURLConnection) new URL(url).openConnection();
             connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
             connection.setReadTimeout(READ_TIMEOUT_MS);
             connection.setRequestMethod("POST");

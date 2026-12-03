@@ -132,6 +132,38 @@ public class ServerEngineTest {
         }
     }
 
+    @Test
+    public void aBareHostAndPortGetsTheAnalysePath() {
+        assertEquals("http://192.168.1.10:8765/analyse",
+                ServerEngine.resolveEndpoint("192.168.1.10:8765"));
+        assertEquals("http://192.168.1.10:8765/analyse",
+                ServerEngine.resolveEndpoint("  http://192.168.1.10:8765/  "));
+        assertEquals("https://example.com/analyse",
+                ServerEngine.resolveEndpoint("https://example.com"));
+    }
+
+    @Test
+    public void aFullUrlIsLeftAlone() {
+        assertEquals("http://192.168.1.10:8765/analyse",
+                ServerEngine.resolveEndpoint("http://192.168.1.10:8765/analyse"));
+        assertEquals("https://example.com/xiangqi/analyse",
+                ServerEngine.resolveEndpoint("https://example.com/xiangqi/analyse"));
+    }
+
+    @Test
+    public void aBareAddressWorksEndToEnd() throws Exception {
+        Position pos = new Position();
+        pos.setFen(START);
+        String uci = uci(pos.legalMoves()[0]);
+        String body = "{\"engine\":\"x\",\"bestmove\":\"" + uci + "\",\"lines\":[]}";
+        server = new StubServer(200, body, null);
+
+        Analysis analysis = ServerEngine.analyse(server.baseEndpoint(), START, 12, 1);
+
+        assertEquals(uci, analysis.best.uci);
+        assertTrue(analysis.fromServer);
+    }
+
     private String serve(int status, String body) throws IOException {
         server = new StubServer(status, body, null);
         return server.endpoint();
@@ -162,6 +194,11 @@ public class ServerEngineTest {
 
         String endpoint() {
             return "http://127.0.0.1:" + socket.getLocalPort() + "/analyse";
+        }
+
+        /** Scheme and path omitted, the way the settings field is usually filled in. */
+        String baseEndpoint() {
+            return "127.0.0.1:" + socket.getLocalPort();
         }
 
         void await() throws InterruptedException {
