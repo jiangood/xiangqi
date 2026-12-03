@@ -28,7 +28,7 @@
 
 以前还出 x86_64 和 universal 两个包，但那是 58 MB 的下载量给没人用的架构，已去掉。APK 里只有 `arm64-v8a` 的 native 库（OpenCV、Pikafish）加 50 MB 的 NNUE 网络。
 
-这个 App 只有一个人用，日常装 debug 或 release 包都可以。CI 用同一把长期 release 证书签 debug 与 release 两种包，所以后续任何 CI 构建都能直接覆盖安装；证书通过 GitHub Actions secrets 提供（`RELEASE_KEYSTORE_BASE64` / `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`），keystore 文件不进仓库。本地构建若不带这四个环境变量，debug 包仍用本机 `~/.android/debug.keystore`，与 CI 包签名不同，第一次换装 CI 包时需要先卸载旧包。debuggable 打开，方便接 `logcat` 和调试器。
+这个 App 只有一个人用，日常装 GitHub Release 里的 release 包；debug 包仍可在本地构建，用于 `logcat` 和调试器。Release 包用长期 release 证书签名，证书通过 GitHub Actions secrets 提供（`RELEASE_KEYSTORE_BASE64` / `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`），keystore 文件不进仓库。本地构建若不带这四个环境变量，debug 包用本机 `~/.android/debug.keystore`，与 release 包签名不同，不能互相覆盖安装。
 
 传到手机点击安装（需要允许「安装未知来源应用」）。
 
@@ -39,9 +39,9 @@
 1. `:app:testDebugUnitTest`——测试是硬门槛，识别代码退化当天就能发现；
 2. `:app:assembleDebug` 构建 debug 包，并作为工作流产物 `xiangqi-debug-apk` 上传，在 Actions 页面直接下载。
 
-`main` 上版本号变化后，`.github/workflows/publish-release.yml` 会构建 debug 与签名 release 两个 APK，并创建 `v<版本>` 的 GitHub Release；App 的「检查更新」读的就是这个 Release。同一个版本号已有 Release 时，push 触发的运行会直接跳过，手动触发才会用 `--clobber` 替换资产——要发新版必须同时改 `versionCode` 和 `versionName`。
+`main` 上版本号变化后，`.github/workflows/publish-release.yml` 会构建签名 release APK 并创建 `v<版本>` 的 GitHub Release（debug 包只在 CI 的 Actions 产物里，不随 Release 发布）；App 的「检查更新」读的就是这个 Release。同一个版本号已有 Release 时，push 触发的运行会直接跳过，手动触发才会用 `--clobber` 替换资产（并删掉旧版本遗留的 debug 包）——要发新版必须同时改 `versionCode` 和 `versionName`。
 
-签名一致性是发布流程的硬门槛：debug 与 release 都用 secrets 里的同一把 keystore 签名，构建后用 `apksigner verify --print-certs` 检查两者的证书 SHA-256 必须等于工作流里的 `EXPECTED_CERT_SHA256`（`564e051c...`），对不上就失败，免得发布一个装不上的包。keystore 只应保存在两处：私密备份和 GitHub Secrets。一旦丢失，后续包就无法覆盖升级，只能换新证书并让用户卸载重装。
+签名一致性是发布流程的硬门槛：release APK 用 secrets 里的同一把 keystore 签名，构建后用 `apksigner verify --print-certs` 检查证书 SHA-256 必须等于工作流里的 `EXPECTED_CERT_SHA256`（`564e051c...`），对不上就失败，免得发布一个装不上的包。keystore 只应保存在两处：私密备份和 GitHub Secrets。一旦丢失，后续包就无法覆盖升级，只能换新证书并让用户卸载重装。
 
 版本号在 `app/build.gradle.kts` 的 `versionCode` / `versionName`，改了以后 debug 包名会跟着变。
 

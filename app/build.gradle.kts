@@ -10,19 +10,13 @@ val appVersionCode = 38
 val appVersionName = "1.0.37"
 
 /**
- * Release signing comes from the environment (GitHub Actions secrets, or a local shell). It is
- * also used for debug builds when present: CI otherwise generates a fresh debug keystore on every
- * run, so consecutive CI debug APKs would not install over each other ("签名不一致"). With one
- * stable certificate for both variants, any CI build can replace the previous one.
+ * Release signing comes from the environment (GitHub Actions secrets, or a local shell).
+ * Reusing one keystore across every release is what lets a new APK install over the old one.
  */
 val releaseStorePath = System.getenv("RELEASE_STORE_FILE")
 val releaseStorePasswordValue = System.getenv("RELEASE_STORE_PASSWORD")
 val releaseKeyAliasValue = System.getenv("RELEASE_KEY_ALIAS")
 val releaseKeyPasswordValue = System.getenv("RELEASE_KEY_PASSWORD")
-val hasReleaseSigning = !releaseStorePath.isNullOrBlank()
-        && !releaseStorePasswordValue.isNullOrBlank()
-        && !releaseKeyAliasValue.isNullOrBlank()
-        && !releaseKeyPasswordValue.isNullOrBlank()
 
 android {
     namespace = "com.happy.xiangqi"
@@ -68,11 +62,6 @@ android {
         }
         debug {
             isMinifyEnabled = false
-            // Same certificate as the release APK in CI, so updates install over each other.
-            // A local build without the signing env vars keeps using the machine debug key.
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
         }
     }
 
