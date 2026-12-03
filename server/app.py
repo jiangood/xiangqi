@@ -19,6 +19,7 @@ nor the search hash in memory.
 
 API:
 
+    GET  /                            -> one plain-text line, so a browser shows the deploy worked
     GET  /health                      -> {"ok": true, "engine": "...", "state": "idle|ready|busy"}
     POST /analyse                     -> {"fen": "...", "depth": 18, "multipv": 1}
     POST /warmup                      -> {"ok": true, "state": "ready", ...}
@@ -434,7 +435,11 @@ def make_handler(engine, max_depth):
         server_version = "XiangqiServer/1.0"
 
         def do_GET(self):
-            if self.path.rstrip("/") == "/health":
+            path = self.path.rstrip("/")
+            if not path:
+                # One text line so opening the server root in a browser proves the deploy worked.
+                self._text(200, "相棋服务器已部署 · Xiangqi server is up")
+            elif path == "/health":
                 payload = engine.status()
                 payload["ok"] = True
                 self._answer(200, payload)
@@ -497,6 +502,14 @@ def make_handler(engine, max_depth):
             payload["ok"] = True
             payload["timeMs"] = elapsed_ms
             self._answer(200, payload)
+
+        def _text(self, status, text):
+            body = (text + "\n").encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def _answer(self, status, payload):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

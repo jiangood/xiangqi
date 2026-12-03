@@ -217,6 +217,8 @@ docker compose -f server/docker-compose.yml up -d
 
 **1.0.38**：三处围绕「深度 30 + 远程」的调整。其一，**深度上限从 20 提到 30**（默认仍是 16）：手机上的 16–18 层已经是秒级，30 层是给桌面服务端用的，界面滑块直接放到 30。其二，**超时放宽到 10 秒**：服务端 `--timeout` 默认 10 s、`--max-depth` 默认 30；App 的读取超时从 6 s 提到 12 s，比服务端多留 2 s 传回结果，避免客户端先断开。其三，**选了服务端就不再回退本机**：`EngineRouter.tryServer` 只在「开关关闭/地址为空」时返回 null，选中后请求超时、HTTP/JSON 错误或着法不合法都会向上抛，悬浮窗显示错误原因、选图页给出「分析已停止」并提示可关闭开关，不会悄悄用本机结果替代；远程模式下悬浮窗和选图页也不再预热本机引擎，关掉开关后第一次分析才按需启动。设置页的开关说明从「连不上自动回退本机」改成「选它就只用远程，不回退本机」。其四，**服务端资源由手机端控制**：引擎按需启动、连续 60 秒无请求后自动释放（`--idle-timeout`，0 = 常驻），App 进程启动时后台 `POST /warmup` 预热；新增「服务端线程」设置（0 = 自动），通过 `/analyse` 和 `/warmup` 的 `threads` 字段下发，服务端上限由 `--max-threads` 控制（默认 64）。版本号升到 1.0.38（versionCode 39）。想回本机就把「服务端引擎优先」关掉。
 
+**1.0.39**：服务端根路径 `GET /` 返回一行纯文本（「相棋服务器已部署 · Xiangqi server is up」），浏览器打开 `http://<服务器 IP>:8765` 就能确认部署成功，不用再敲 `/health`；`/health`、`/analyse`、`/warmup` 行为不变，手机端无需改动。版本号升到 1.0.39（versionCode 40）。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。

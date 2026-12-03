@@ -24,6 +24,7 @@ docker compose -f server/docker-compose.yml up -d
 # 2) 看日志 / 自测
 docker compose -f server/docker-compose.yml logs -f
 curl -s http://127.0.0.1:8765/health
+curl -s http://127.0.0.1:8765/        # 浏览器打开也行，就一行「已部署」文字
 ```
 
 如果 GHCR package 是私有的，先登录（PAT 需要 `read:packages`），或者到 package 设置里改成
@@ -83,6 +84,14 @@ python3 server/app.py --host 0.0.0.0
 `XIANGQI_IDLE_TIMEOUT`（秒，默认 60；`0` 表示常驻不释放）。
 
 ## 接口
+
+`GET /`
+
+返回一行纯文本，浏览器打开服务地址就能确认部署成功（手机端不使用）：
+
+```
+相棋服务器已部署 · Xiangqi server is up
+```
 
 `POST /analyse`
 
