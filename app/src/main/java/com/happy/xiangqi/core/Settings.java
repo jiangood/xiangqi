@@ -12,7 +12,12 @@ public class Settings {
     public static final int DEFAULT_SEARCH_DEPTH = 16;
     /** Bounds offered by the UI; {@link #getSearchDepth()} also clamps to them. */
     public static final int MIN_SEARCH_DEPTH = 10;
-    public static final int MAX_SEARCH_DEPTH = 20;
+    /**
+     * 30 is only reachable on a strong server: on a phone depth 20 already takes seconds, and
+     * each extra ply can double or triple that. The default stays 16 so local-only users do not
+     * get a depth that never returns.
+     */
+    public static final int MAX_SEARCH_DEPTH = 30;
 
     private final SharedPreferences sp;
 
@@ -67,6 +72,18 @@ public class Settings {
 
     public void setEngineThreads(int v) {
         sp.edit().putInt("threads", v).apply();
+    }
+
+    /** Upper bound for the server thread setting. Local threads still clamp to the phone cores. */
+    public static final int MAX_SERVER_THREADS = 64;
+
+    /** Server threads; 0 means "let the server pick from its own cores". */
+    public int getServerThreads() {
+        return Math.max(0, Math.min(sp.getInt("server_threads", 0), MAX_SERVER_THREADS));
+    }
+
+    public void setServerThreads(int v) {
+        sp.edit().putInt("server_threads", Math.max(0, Math.min(v, MAX_SERVER_THREADS))).apply();
     }
 
     /** Whether the floating caption appends the recognised FEN. Default off. */

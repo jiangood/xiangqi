@@ -109,6 +109,7 @@ public class ServerEngineTest {
         assertNull(analysis.best);
         assertTrue(analysis.noLegalMoves);
         assertTrue(analysis.candidates.isEmpty());
+        assertEquals(10L, analysis.serverRoundTripMs);
     }
 
     @Test
@@ -148,6 +149,74 @@ public class ServerEngineTest {
                 ServerEngine.resolveEndpoint("http://192.168.1.10:8765/analyse"));
         assertEquals("https://example.com/xiangqi/analyse",
                 ServerEngine.resolveEndpoint("https://example.com/xiangqi/analyse"));
+    }
+
+    @Test
+    public void sendsServerThreadCountWhenConfigured() throws Exception {
+        Position pos = new Position();
+        pos.setFen(START);
+        String uci = uci(pos.legalMoves()[0]);
+        String body = "{\"engine\":\"x\",\"bestmove\":\"" + uci + "\",\"lines\":[]}";
+
+        String[] seen = new String[1];
+        server = new StubServer(200, body, seen);
+        ServerEngine.analyse(server.endpoint(), START, 12, 1, 3);
+        server.await();
+
+        assertTrue(seen[0].contains("\"threads\":3"));
+    }
+
+    @Test
+    public void omitsThreadsWhenAuto() throws Exception {
+        Position pos = new Position();
+        pos.setFen(START);
+        String uci = uci(pos.legalMoves()[0]);
+        String body = "{\"engine\":\"x\",\"bestmove\":\"" + uci + "\",\"lines\":[]}";
+
+        String[] seen = new String[1];
+        server = new StubServer(200, body, seen);
+        ServerEngine.analyse(server.endpoint(), START, 12, 1, 0);
+        server.await();
+
+        assertFalse(seen[0].contains("\"threads\""));
+    }
+
+    @Test
+    public void warmupUsesTheSameBaseAsAnalyse() {
+        assertEquals("http://192.168.1.10:8765/warmup",
+                ServerEngine.resolveWarmup("192.168.1.10:8765"));
+        assertEquals("http://192.168.1.10:8765/warmup",
+                ServerEngine.resolveWarmup("  http://192.168.1.10:8765/  "));
+        assertEquals("http://192.168.1.10:8765/warmup",
+                ServerEngine.resolveWarmup("http://192.168.1.10:8765/analyse"));
+        assertEquals("https://example.com/xiangqi/warmup",
+                ServerEngine.resolveWarmup("https://example.com/xiangqi/analyse"));
+    }
+
+    @Test
+    public void warmUpAcceptsAReadyServer() throws Exception {
+        server = new StubServer(200, "{\"ok\":true,\"state\":\"ready\"}", null);
+        ServerEngine.warmUp(server.baseEndpoint());
+    }
+
+    @Test
+    public void warmUpSendsTheServerThreadCount() throws Exception {
+        String[] seen = new String[1];
+        server = new StubServer(200, "{\"ok\":true,\"state\":\"ready\"}", seen);
+        ServerEngine.warmUp(server.baseEndpoint(), 5);
+        server.await();
+        assertTrue(seen[0].contains("\"threads\":5"));
+    }
+
+    @Test
+    public void warmUpFailureIsReported() throws Exception {
+        server = new StubServer(503, "{\"error\":\"cannot start\"}", null);
+        try {
+            ServerEngine.warmUp(server.baseEndpoint());
+            fail("HTTP 503 must throw so the caller can log it");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("HTTP 503"));
+        }
     }
 
     @Test

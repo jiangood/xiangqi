@@ -35,19 +35,22 @@ public final class ServerEngine {
 
     private static final String TAG = "ServerEngine";
 
-    /** A slow phone network plus a depth-20 search still fits; beyond this the local engine wins. */
+    /** A slow phone network stays inside these budgets; beyond them the local engine wins. */
     public static final int CONNECT_TIMEOUT_MS = 2_500;
-    public static final int READ_TIMEOUT_MS = 6_000;
+    /**
+     * The server stops its own search at 10 s and then still has to serialise the answer, so the
+     * client waits a little longer (12 s) rather than cutting the response off mid-write.
+     */
+    public static final int READ_TIMEOUT_MS = 12_000;
 
     private ServerEngine() {
     }
 
     /**
-     * Complete what the user typed into a URL the client can POST to. People enter just
-     * {@code 192.168.1.10:8765}, so a missing scheme defaults to HTTP and a missing path becomes
-     * {@code /analyse}; a full URL is left alone. Package-private so the test can pin it.
+     * Normalise what the user typed into a base URL: a missing scheme defaults to HTTP and
+     * trailing slashes are dropped. Package-private so the tests can pin it.
      */
-    static String resolveEndpoint(String endpoint) {
+    static String resolveBase(String endpoint) {
         String url = endpoint == null ? "" : endpoint.trim();
         if (url.isEmpty()) {
             return url;
@@ -59,10 +62,40 @@ public final class ServerEngine {
         while (url.length() > hostStart && url.endsWith("/")) {
             url = url.substring(0, url.length() - 1);
         }
+        return url;
+    }
+
+    /**
+     * Complete what the user typed into a URL the client can POST to. People enter just
+     * {@code 192.168.1.10:8765}, so a missing scheme defaults to HTTP and a missing path becomes
+     * {@code /analyse}; a full URL is left alone. Package-private so the test can pin it.
+     */
+    static String resolveEndpoint(String endpoint) {
+        String url = resolveBase(endpoint);
+        if (url.isEmpty()) {
+            return url;
+        }
+        int hostStart = url.indexOf("://") + 3;
         if (url.indexOf('/', hostStart) < 0) {
             url += "/analyse";
         }
         return url;
+    }
+
+    /**
+     * The sibling {@code /warmup} URL for the same server: a bare address and a full
+     * {@code .../analyse} URL both end up on the same base path.
+     */
+    static String resolveWarmup(String endpoint) {
+        String url = resolveEndpoint(endpoint);
+        if (url.isEmpty()) {
+            return url;
+        }
+        String analyse = "/analyse";
+        if (url.endsWith(analyse)) {
+            return url.substring(0, url.length() - analyse.length()) + "/warmup";
+        }
+        return url + "/warmup";
     }
 
     /**
@@ -73,12 +106,25 @@ public final class ServerEngine {
      * @throws IllegalStateException on any transport, protocol or legality failure
      */
     public static Analysis analyse(String endpoint, String fen, int depth, int multiPv) {
+        return analyse(endpoint, fen, depth, multiPv, 0);
+    }
+
+    /**
+     * Same as {@link #analyse(String, String, int, int)} with an explicit server thread count.
+     *
+     * @param threads threads the server engine should use; {@code 0} lets the server decide
+     */
+    public static Analysis analyse(String endpoint, String fen, int depth, int multiPv,
+                                   int threads) {
         long t0 = System.currentTimeMillis();
         JSONObject body = new JSONObject();
         try {
             body.put("fen", fen);
             body.put("depth", depth);
             body.put("multipv", Math.max(1, multiPv));
+            if (threads > 0) {
+                body.put("threads", threads);
+            }
         } catch (JSONException e) {
             throw new IllegalStateException("服务端请求构造失败：" + e.getMessage(), e);
         }
@@ -111,6 +157,66 @@ public final class ServerEngine {
                     System.currentTimeMillis() - t0);
         } catch (IOException | JSONException e) {
             throw new IllegalStateException("服务端引擎不可用：" + e.getMessage(), e);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /**
+     * Start the server engine without searching, so the first real search does not pay the
+     * cold start (loading the NNUE takes a few hundred milliseconds). This is best-effort: the
+     * caller logs and ignores failures, and the next {@link #analyse} still reports the problem.
+     *
+     * @param endpoint same base URL accepted by {@link #analyse}
+     * @throws IllegalStateException if the server is unreachable or refuses to start
+     */
+    public static void warmUp(String endpoint) {
+        warmUp(endpoint, 0);
+    }
+
+    /**
+     * Warm the engine with the thread count the next search will ask for, so the pool is
+     * already the right size when the first real request arrives.
+     *
+     * @param threads threads the server engine should use; {@code 0} lets the server decide
+     */
+    public static void warmUp(String endpoint, int threads) {
+        String url = resolveWarmup(endpoint);
+        JSONObject body = new JSONObject();
+        try {
+            if (threads > 0) {
+                body.put("threads", threads);
+            }
+        } catch (JSONException e) {
+            throw new IllegalStateException("服务端预热请求构造失败：" + e.getMessage(), e);
+        }
+        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json");
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(payload);
+            }
+
+            int code = connection.getResponseCode();
+            InputStream in = code >= 200 && code < 300
+                    ? connection.getInputStream()
+                    : connection.getErrorStream();
+            String response = readAll(in);
+            if (code < 200 || code >= 300) {
+                throw new IllegalStateException(
+                        "服务端预热返回 HTTP " + code + "：" + abbreviate(response));
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("服务端预热失败：" + e.getMessage(), e);
         } finally {
             if (connection != null) {
                 connection.disconnect();
@@ -205,7 +311,8 @@ public final class ServerEngine {
                 root.optString("engine", "服务端 Pikafish"),
                 engineMs > 0 ? engineMs : roundTripMs,
                 noLegalMoves && best == null,
-                true);
+                true,
+                roundTripMs);
     }
 
     private static int indexOfUci(List<MoveAdvice> candidates, String uci) {

@@ -203,6 +203,12 @@ public class OverlayController {
             return;
         }
         SpannableStringBuilder sb = new SpannableStringBuilder();
+        // Say where the answer came from: with the optional server turned on, a silent fallback
+        // to the local engine looks identical to a working server, so the caption carries the
+        // source instead of leaving the user to guess.
+        if (analysis.fromServer) {
+            sb.append("【远程】");
+        }
         sb.append("推荐：").append(best.chinese).append(' ').append(best.scoreText());
         MoveAdvice alt = firstAlternative(analysis);
         if (alt != null) {

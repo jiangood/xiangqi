@@ -223,6 +223,27 @@ public class MainActivity extends AppCompatActivity {
         b.checkAutoStart.setOnCheckedChangeListener(
                 (button, checked) -> settings.setAutoStart(checked));
 
+        int serverThreads = settings.getServerThreads();
+        b.seekServerThreads.setMax(Settings.MAX_SERVER_THREADS);
+        b.seekServerThreads.setProgress(serverThreads);
+        showServerThreads(serverThreads);
+        b.seekServerThreads.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                showServerThreads(progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                settings.setServerThreads(bar.getProgress());
+                showServerThreads(bar.getProgress());
+            }
+        });
+
         b.checkServer.setChecked(settings.isServerEnabled());
         b.editServerUrl.setText(settings.getServerUrl());
         showServerFields(settings.isServerEnabled());
@@ -231,7 +252,7 @@ public class MainActivity extends AppCompatActivity {
             settings.setServerEnabled(checked);
             showServerFields(checked);
             if (checked && settings.getServerUrl().isEmpty()) {
-                toast("请填写服务端地址，否则会自动使用本机引擎");
+                toast("请填写服务端地址，否则会一直使用本机引擎");
             }
         });
     }
@@ -331,10 +352,13 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** The URL only matters when the server switch is on. */
+    /** The URL and thread controls only matter when the server switch is on. */
     private void showServerFields(boolean show) {
-        b.editServerUrl.setVisibility(show ? View.VISIBLE : View.GONE);
-        b.textServerHint.setVisibility(show ? View.VISIBLE : View.GONE);
+        int visibility = show ? View.VISIBLE : View.GONE;
+        b.editServerUrl.setVisibility(visibility);
+        b.textServerHint.setVisibility(visibility);
+        b.textServerThreads.setVisibility(visibility);
+        b.seekServerThreads.setVisibility(visibility);
     }
 
     /** Persist on every keystroke: the capture service reads the URL on its next search. */
@@ -366,6 +390,15 @@ public class MainActivity extends AppCompatActivity {
             b.textThreads.setText("引擎线程：自动（" + auto + "，共 " + cores + " 核）");
         } else {
             b.textThreads.setText("引擎线程：" + threads + "（共 " + cores + " 核）");
+        }
+    }
+
+    /** Server threads are independent of the phone: the server may have more cores than we do. */
+    private void showServerThreads(int threads) {
+        if (threads <= 0) {
+            b.textServerThreads.setText("服务端线程：自动（由服务器决定）");
+        } else {
+            b.textServerThreads.setText("服务端线程：" + threads + "（0 = 自动）");
         }
     }
 

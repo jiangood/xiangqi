@@ -1,6 +1,6 @@
 import unittest
 
-from app import parse_info, validate_fen
+from app import EngineError, Pikafish, parse_info, resolve_threads, validate_fen
 
 START = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
 
@@ -55,6 +55,46 @@ class ParseInfoTest(unittest.TestCase):
         info = parse_info("info depth 12 nodes 100 currmove h2e2")
         self.assertEqual(info["pv"], [])
         self.assertEqual(info["depth"], 12)
+
+
+class ResolveThreadsTest(unittest.TestCase):
+    def test_zero_or_missing_means_auto(self):
+        self.assertEqual(resolve_threads(0, 8, 64), 8)
+        self.assertEqual(resolve_threads(None, 8, 64), 8)
+
+    def test_client_value_is_used(self):
+        self.assertEqual(resolve_threads(4, 8, 64), 4)
+
+    def test_clamped_to_max_and_negative_falls_back_to_auto(self):
+        self.assertEqual(resolve_threads(999, 8, 64), 64)
+        self.assertEqual(resolve_threads(-3, 8, 64), 8)
+
+
+class IdleStateTest(unittest.TestCase):
+    """The engine is lazy: constructing the server must not spawn Pikafish or load the NNUE."""
+
+    def _idle_engine(self):
+        engine = Pikafish("/nonexistent/pikafish", "/nonexistent/pikafish.nnue", idle_timeout=0)
+        self.addCleanup(engine.close)
+        return engine
+
+    def test_fresh_engine_reports_idle(self):
+        status = self._idle_engine().status()
+        self.assertEqual(status["state"], "idle")
+        self.assertFalse(status["running"])
+        self.assertIsNone(status["idleSeconds"])
+
+    def test_missing_binary_fails_per_request_not_at_startup(self):
+        engine = self._idle_engine()
+        with self.assertRaises(EngineError):
+            engine.analyse(START, 1, 1)
+        self.assertFalse(engine.status()["running"])
+
+    def test_warm_reports_a_missing_binary(self):
+        engine = self._idle_engine()
+        with self.assertRaises(EngineError):
+            engine.warm()
+        self.assertEqual(engine.status()["state"], "idle")
 
 
 if __name__ == "__main__":

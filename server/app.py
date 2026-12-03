@@ -13,10 +13,15 @@ Only the Python standard library is used, so there is nothing to pip install.
     # phone on the same LAN
     python3 server/app.py --host 0.0.0.0
 
+The engine child is started on the first request and released again after `--idle-timeout`
+seconds without one (default 60), so a server nobody is using holds neither the NNUE network
+nor the search hash in memory.
+
 API:
 
-    GET  /health                      -> {"ok": true, "engine": "..."}
+    GET  /health                      -> {"ok": true, "engine": "...", "state": "idle|ready|busy"}
     POST /analyse                     -> {"fen": "...", "depth": 18, "multipv": 1}
+    POST /warmup                      -> {"ok": true, "state": "ready", ...}
 
 The response is documented in server/README.md.
 """
@@ -68,6 +73,14 @@ def validate_fen(fen):
     return True
 
 
+def resolve_threads(requested, auto_threads, max_threads):
+    """Thread count for one request: 0/absent means the server's own default."""
+    value = int(requested or 0)
+    if value <= 0:
+        return max(1, auto_threads)
+    return max(1, min(value, max(1, max_threads)))
+
+
 def parse_info(line):
     """Extract the fields the app uses from one UCI `info` line."""
     tokens = line.split()
@@ -116,73 +129,105 @@ class EngineTimeout(EngineError):
 
 
 class Pikafish:
-    """One long-lived UCI child process, serialised by a lock.
+    """One reusable UCI child process, serialised by a lock.
 
     A dedicated reader thread moves stdout into a queue so a hung or crashed engine can never
     block the HTTP handler forever; the lock is only held for one search at a time.
+
+    The child is lazy: it is spawned by the first analyse() (or after a crash) and a background
+    watcher kills it once it has been idle for ``idle_timeout`` seconds. That keeps an unused
+    server at a few MB of Python instead of the engine's NNUE + hash footprint.
     """
 
-    def __init__(self, binary, nnue, search_timeout=5.0):
+    def __init__(self, binary, nnue, search_timeout=5.0, idle_timeout=60.0, max_threads=64):
         self.binary = binary
         self.nnue = nnue
-        # No tuning knob: use the CPUs the container can see, capped so a big host does not
-        # oversubscribe one personal engine.
-        self.threads = max(1, min(8, os.cpu_count() or 1))
+        # Auto is only the fallback: when the phone sends `threads` we use that instead, up to
+        # max_threads. Capping auto keeps an idle personal engine from grabbing a huge host.
+        self.auto_threads = max(1, min(8, os.cpu_count() or 1))
+        self.max_threads = max(1, max_threads)
+        self.threads = self.auto_threads
         self.search_timeout = search_timeout
+        self.idle_timeout = max(0.0, idle_timeout or 0.0)
         self.name = "Pikafish"
         self._lock = threading.Lock()
         self._process = None
         self._queue = None
         self._reader = None
-        self._start()
+        self._searching = False
+        self._closed = False
+        self._last_used = time.monotonic()
+        self._idle_stop = threading.Event()
+        self._idle_thread = None
+        if self.idle_timeout > 0:
+            self._idle_thread = threading.Thread(
+                target=self._release_when_idle, name="pikafish-idle", daemon=True)
+            self._idle_thread.start()
 
     def _start(self):
+        if self._closed:
+            raise EngineError("engine is shutting down")
+        # A half-dead child from a crash or a failed handshake is not reusable.
+        self._reset()
         cwd = os.path.dirname(os.path.abspath(self.nnue))
-        self._process = subprocess.Popen(
-            [self.binary],
-            cwd=cwd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-        )
-        self._queue = queue.Queue()
+        try:
+            self._process = subprocess.Popen(
+                [self.binary],
+                cwd=cwd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+            self._queue = queue.Queue()
+            # Bind the child and its queue so an idle release + restart cannot make an old
+            # reader thread read the *new* process's stdout.
+            process = self._process
+            output = self._queue
 
-        def pump():
-            try:
-                for line in self._process.stdout:
-                    self._queue.put(line.rstrip("\n"))
-            except Exception:
-                pass
-            finally:
-                self._queue.put(None)
+            def pump():
+                try:
+                    for line in process.stdout:
+                        output.put(line.rstrip("\n"))
+                except Exception:
+                    pass
+                finally:
+                    output.put(None)
 
-        self._reader = threading.Thread(target=pump, daemon=True)
-        self._reader.start()
+            self._reader = threading.Thread(target=pump, daemon=True)
+            self._reader.start()
 
-        self._send("uci")
-        while True:
-            line = self._next(10.0)
-            if line is None:
-                raise EngineError("engine exited before uciok")
-            if line.startswith("id name "):
-                self.name = line[len("id name "):].strip()
-            if line == "uciok":
-                break
-        self._send("setoption name Threads value %d" % self.threads)
-        self._send("setoption name NumaPolicy value none")
-        if os.path.isfile(self.nnue):
-            self._send("setoption name EvalFile value %s" % os.path.abspath(self.nnue))
-        self._send("isready")
-        while True:
-            line = self._next(30.0)
-            if line is None:
-                raise EngineError("engine exited before readyok (network mismatch?)")
-            if line == "readyok":
-                break
+            self._send("uci")
+            while True:
+                line = self._next(10.0)
+                if line is None:
+                    raise EngineError("engine exited before uciok")
+                if line.startswith("id name "):
+                    self.name = line[len("id name "):].strip()
+                if line == "uciok":
+                    break
+            self._send("setoption name Threads value %d" % self.threads)
+            self._send("setoption name NumaPolicy value none")
+            if os.path.isfile(self.nnue):
+                self._send("setoption name EvalFile value %s" % os.path.abspath(self.nnue))
+            self._send("isready")
+            while True:
+                line = self._next(30.0)
+                if line is None:
+                    raise EngineError("engine exited before readyok (network mismatch?)")
+                if line == "readyok":
+                    break
+        except OSError as error:
+            self._reset()
+            raise EngineError("cannot start engine: %s" % error) from error
+        except BaseException:
+            # Never keep a child that did not reach readyok: the next request would keep
+            # talking to a broken engine instead of trying a fresh process.
+            self._reset()
+            raise
 
     def _send(self, command):
         process = self._process
@@ -210,23 +255,89 @@ class Pikafish:
             except Exception:
                 pass
 
-    def analyse(self, fen, depth, multipv):
+    def _apply_threads(self, threads):
+        """Switch the engine to the client's thread count (0/None keeps the auto default)."""
+        target = resolve_threads(threads, self.auto_threads, self.max_threads)
+        if target == self.threads:
+            return
+        self._send("setoption name Threads value %d" % target)
+        # Pikafish rebuilds its thread pool on the option; readyok confirms it is usable again.
+        self._send("isready")
+        while True:
+            line = self._next(30.0)
+            if line is None:
+                raise EngineError("engine exited while switching threads")
+            if line == "readyok":
+                break
+        self.threads = target
+
+    def analyse(self, fen, depth, multipv, threads=0):
         with self._lock:
+            self._searching = True
+            try:
+                if self._closed:
+                    raise EngineError("engine is shutting down")
+                if self._process is None or self._process.poll() is not None:
+                    self._start()
+                try:
+                    self._apply_threads(threads)
+                    return self._search(fen, depth, multipv)
+                except EngineTimeout:
+                    # A search over budget is not worth retrying: the HTTP client has already
+                    # given up by then. Kill the child so the next request starts clean and
+                    # can answer.
+                    self._reset()
+                    raise
+                except EngineError:
+                    # One retry on a fresh process: a crash must not take the endpoint down
+                    # until the next restart.
+                    self._reset()
+                    self._start()
+                    self._apply_threads(threads)
+                    return self._search(fen, depth, multipv)
+            finally:
+                self._searching = False
+                self._last_used = time.monotonic()
+
+    def warm(self, threads=0):
+        """Start the child (which loads the NNUE) without searching.
+
+        The app calls this at startup so the first real 支招 does not pay the cold start. Returns
+        how long the warm-up took, in milliseconds.
+        """
+        with self._lock:
+            if self._closed:
+                raise EngineError("engine is shutting down")
+            started = time.monotonic()
             if self._process is None or self._process.poll() is not None:
                 self._start()
+            self._apply_threads(threads)
+            self._last_used = time.monotonic()
+            return int((time.monotonic() - started) * 1000)
+
+    def _release_when_idle(self):
+        """Kill the child once it has not been asked for anything for ``idle_timeout``."""
+        interval = max(0.5, min(5.0, self.idle_timeout / 2.0))
+        while not self._idle_stop.wait(interval):
+            if self._process is None:
+                continue
+            if time.monotonic() - self._last_used < self.idle_timeout:
+                continue
+            # A search holds the lock for its whole duration; never race one. If the lock is
+            # busy, the clock simply starts over when that request finishes.
+            if not self._lock.acquire(blocking=False):
+                continue
             try:
-                return self._search(fen, depth, multipv)
-            except EngineTimeout:
-                # A search over budget is not worth retrying: the HTTP client has already given
-                # up by then. Kill the child so the next request starts clean and can answer.
+                if self._process is None:
+                    continue
+                if time.monotonic() - self._last_used < self.idle_timeout:
+                    continue
                 self._reset()
-                raise
-            except EngineError:
-                # One retry on a fresh process: a crash must not take the endpoint down until
-                # the next restart.
-                self._reset()
-                self._start()
-                return self._search(fen, depth, multipv)
+                sys.stderr.write(
+                    "engine released after %g s idle; the next request starts it again\n"
+                    % self.idle_timeout)
+            finally:
+                self._lock.release()
 
     def _search(self, fen, depth, multipv):
         started = time.monotonic()
@@ -288,11 +399,34 @@ class Pikafish:
         }
 
     def close(self):
+        self._closed = True
+        self._idle_stop.set()
+        thread = self._idle_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
         self._reset()
 
-    def healthy(self):
+    def status(self):
+        """Snapshot for /health. The HTTP service is up even when the engine is released."""
         process = self._process
-        return process is not None and process.poll() is None
+        running = process is not None and process.poll() is None
+        idle_seconds = None
+        if running:
+            idle_seconds = max(0, int(time.monotonic() - self._last_used))
+        if not running:
+            state = "idle"
+        elif self._searching:
+            state = "busy"
+        else:
+            state = "ready"
+        return {
+            "engine": self.name,
+            "state": state,
+            "running": running,
+            "threads": self.threads,
+            "idleSeconds": idle_seconds,
+            "idleReleaseSeconds": self.idle_timeout if self.idle_timeout else None,
+        }
 
 
 def make_handler(engine, max_depth):
@@ -301,14 +435,18 @@ def make_handler(engine, max_depth):
 
         def do_GET(self):
             if self.path.rstrip("/") == "/health":
-                alive = engine.healthy()
-                self._answer(200 if alive else 503,
-                             {"ok": alive, "engine": engine.name})
+                payload = engine.status()
+                payload["ok"] = True
+                self._answer(200, payload)
             else:
                 self._answer(404, {"error": "not found"})
 
         def do_POST(self):
-            if self.path.rstrip("/") != "/analyse":
+            path = self.path.rstrip("/")
+            if path == "/warmup":
+                self._warmup()
+                return
+            if path != "/analyse":
                 self._answer(404, {"error": "not found"})
                 return
             try:
@@ -323,15 +461,42 @@ def make_handler(engine, max_depth):
                 depth = max(1, min(depth, max_depth))
                 multipv = int(request.get("multipv", 1))
                 multipv = max(1, min(multipv, MAX_MULTIPV))
+                threads = int(request.get("threads", 0))
             except (ValueError, TypeError, json.JSONDecodeError) as error:
                 self._answer(400, {"error": str(error)})
                 return
             try:
-                self._answer(200, engine.analyse(fen, depth, multipv))
+                self._answer(200, engine.analyse(fen, depth, multipv, threads))
             except EngineError as error:
                 self._answer(503, {"error": str(error)})
             except Exception as error:  # noqa: BLE001 - keep the endpoint up
                 self._answer(500, {"error": repr(error)})
+
+        def _warmup(self):
+            """Start the engine without searching; the app uses this at startup."""
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 0 or length > MAX_BODY:
+                    raise ValueError("invalid body length")
+                threads = 0
+                if length:
+                    request = json.loads(self.rfile.read(length).decode("utf-8"))
+                    threads = int(request.get("threads", 0))
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                self._answer(400, {"error": str(error)})
+                return
+            try:
+                elapsed_ms = engine.warm(threads)
+            except EngineError as error:
+                self._answer(503, {"error": str(error)})
+                return
+            except Exception as error:  # noqa: BLE001 - keep the endpoint up
+                self._answer(500, {"error": repr(error)})
+                return
+            payload = engine.status()
+            payload["ok"] = True
+            payload["timeMs"] = elapsed_ms
+            self._answer(200, payload)
 
         def _answer(self, status, payload):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -364,8 +529,14 @@ def main():
     parser.add_argument("--port", type=int, default=int(os.environ.get("XIANGQI_PORT", "8765")))
     parser.add_argument("--bin", default=os.environ.get("PIKAFISH_BIN", ""))
     parser.add_argument("--nnue", default=os.environ.get("PIKAFISH_NNUE", ""))
-    parser.add_argument("--max-depth", type=int, default=20)
-    parser.add_argument("--timeout", type=float, default=5.0)
+    parser.add_argument("--max-depth", type=int, default=30)
+    parser.add_argument("--timeout", type=float, default=10.0)
+    parser.add_argument("--max-threads", type=int, default=64,
+                        help="upper bound for the threads the phone may request")
+    parser.add_argument(
+        "--idle-timeout", type=float,
+        default=float(os.environ.get("XIANGQI_IDLE_TIMEOUT", "60")),
+        help="release the engine after this many idle seconds (0 keeps it warm)")
     args = parser.parse_args()
 
     binary = resolve_file(args.bin, "pikafish", "PIKAFISH_BIN")
@@ -382,7 +553,7 @@ def main():
         )
 
     try:
-        engine = Pikafish(binary, nnue, args.timeout)
+        engine = Pikafish(binary, nnue, args.timeout, args.idle_timeout, args.max_threads)
     except (EngineError, OSError) as error:
         sys.exit("cannot start Pikafish: %s" % error)
     handler = make_handler(engine, max(1, args.max_depth))
@@ -395,8 +566,12 @@ def main():
     signal.signal(signal.SIGTERM, stop)
 
     sys.stderr.write(
-        "Xiangqi server engine ready on http://%s:%d/analyse (%s, threads=%d, depth<=%d)\n"
-        % (args.host, args.port, engine.name, engine.threads, args.max_depth)
+        "Xiangqi server engine ready on http://%s:%d/analyse"
+        " (%s, threads auto=%d max=%d, depth<=%d, %s)\n"
+        % (args.host, args.port, engine.name, engine.auto_threads, engine.max_threads,
+           args.max_depth,
+           "released after %g s idle" % args.idle_timeout
+           if args.idle_timeout > 0 else "kept warm between requests")
     )
     try:
         server.serve_forever()

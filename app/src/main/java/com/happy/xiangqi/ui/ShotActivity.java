@@ -259,16 +259,27 @@ public class ShotActivity extends AppCompatActivity {
                 List<String> problems = BoardValidator.validate(read);
                 timings.mark("校验");
                 if (!problems.isEmpty()) {
-                    show(read, null, join(problems, "；"), System.currentTimeMillis() - t0);
+                    show(read, null, join(problems, "；"), null,
+                            System.currentTimeMillis() - t0);
                     return;
                 }
 
                 // The engine was started in onCreate; this only waits if it is still coming up.
-                // The server path is opt-in, so a failure here simply falls through to it.
+                // The server is opt-in: null means it is not selected, while a failure of a
+                // selected server stops the analysis instead of quietly using the local engine.
                 int depth = Advisor.getSettings().getSearchDepth();
                 String fen = read.toFen();
-                Analysis result = EngineRouter.tryServer(fen, depth, 1);
+                Analysis result;
                 List<String> transcript = Collections.emptyList();
+                try {
+                    result = EngineRouter.tryServer(fen, depth, 1);
+                } catch (RuntimeException e) {
+                    timings.mark("引擎");
+                    show(read, null, null,
+                            e.getMessage() != null ? e.getMessage() : "服务端分析失败",
+                            System.currentTimeMillis() - t0);
+                    return;
+                }
                 if (result == null) {
                     ensureEngineStarted();
                     PikafishEngine eng = engine;
@@ -280,7 +291,7 @@ public class ShotActivity extends AppCompatActivity {
                 Advisor.publishReading(read);
                 Advisor.publishAnalysis(result);
                 long elapsed = System.currentTimeMillis() - t0;
-                show(read, result, null, elapsed);
+                show(read, result, null, null, elapsed);
                 timings.mark("绘制");
                 // Archive the recommendation automatically; the record list on the main screen is
                 // where it is reviewed, so there is no manual save button. It goes after the
@@ -335,6 +346,10 @@ public class ShotActivity extends AppCompatActivity {
     }
 
     private void startEngineQuietly() {
+        if (Advisor.getSettings().isServerUsable()) {
+            // Remote-only mode; ensureEngineStarted() still runs if the user turns the server off.
+            return;
+        }
         try {
             ensureEngineStarted();
         } catch (Throwable t) {
@@ -342,7 +357,8 @@ public class ShotActivity extends AppCompatActivity {
         }
     }
 
-    private void show(BoardReading read, Analysis analysis, String problems, long ms) {
+    private void show(BoardReading read, Analysis analysis, String problems,
+                      String error, long ms) {
         reading = read;
         MoveAdvice best = analysis != null ? analysis.best : null;
         Bitmap src = source;
@@ -366,6 +382,9 @@ public class ShotActivity extends AppCompatActivity {
         final String adviceText;
         if (problems != null) {
             adviceText = "识别可能有问题，已停止分析：\n" + problems;
+        } else if (error != null) {
+            adviceText = "分析已停止：\n" + error
+                    + "\n想改用本机引擎，请在设置里关闭「服务端引擎优先」。";
         } else if (analysis == null || best == null) {
             adviceText = "引擎没有给出走法";
         } else {

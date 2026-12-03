@@ -28,6 +28,12 @@ public final class Analysis {
      * process. Diagnostics use it to decide whether there is a local UCI transcript to attach.
      */
     public final boolean fromServer;
+    /**
+     * Wall-clock time of the HTTP round trip to the server engine, in milliseconds, or {@code 0}
+     * when the answer came from the bundled engine. It includes the server's own search time, so
+     * it is what the user actually waited for, not just the search.
+     */
+    public final long serverRoundTripMs;
 
     public Analysis(String fen, MoveAdvice best, int depth,
                     long nodes, String engineName, long elapsedMs) {
@@ -50,6 +56,13 @@ public final class Analysis {
     public Analysis(String fen, MoveAdvice best, List<MoveAdvice> candidates, int depth,
                     long nodes, String engineName, long elapsedMs, boolean noLegalMoves,
                     boolean fromServer) {
+        this(fen, best, candidates, depth, nodes, engineName, elapsedMs, noLegalMoves,
+                fromServer, 0L);
+    }
+
+    public Analysis(String fen, MoveAdvice best, List<MoveAdvice> candidates, int depth,
+                    long nodes, String engineName, long elapsedMs, boolean noLegalMoves,
+                    boolean fromServer, long serverRoundTripMs) {
         this.fen = fen;
         this.best = best;
         this.candidates = candidates;
@@ -59,5 +72,6 @@ public final class Analysis {
         this.elapsedMs = elapsedMs;
         this.noLegalMoves = noLegalMoves;
         this.fromServer = fromServer;
+        this.serverRoundTripMs = serverRoundTripMs;
     }
 }
