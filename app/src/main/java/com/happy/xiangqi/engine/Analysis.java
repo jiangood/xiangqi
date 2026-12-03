@@ -23,6 +23,11 @@ public final class Analysis {
      * here — {@code PikafishEngine.analyse} throws instead.
      */
     public final boolean noLegalMoves;
+    /**
+     * True when this answer came from the optional server engine rather than the bundled child
+     * process. Diagnostics use it to decide whether there is a local UCI transcript to attach.
+     */
+    public final boolean fromServer;
 
     public Analysis(String fen, MoveAdvice best, int depth,
                     long nodes, String engineName, long elapsedMs) {
@@ -39,6 +44,12 @@ public final class Analysis {
 
     public Analysis(String fen, MoveAdvice best, List<MoveAdvice> candidates, int depth,
                     long nodes, String engineName, long elapsedMs, boolean noLegalMoves) {
+        this(fen, best, candidates, depth, nodes, engineName, elapsedMs, noLegalMoves, false);
+    }
+
+    public Analysis(String fen, MoveAdvice best, List<MoveAdvice> candidates, int depth,
+                    long nodes, String engineName, long elapsedMs, boolean noLegalMoves,
+                    boolean fromServer) {
         this.fen = fen;
         this.best = best;
         this.candidates = candidates;
@@ -47,5 +58,6 @@ public final class Analysis {
         this.engineName = engineName;
         this.elapsedMs = elapsedMs;
         this.noLegalMoves = noLegalMoves;
+        this.fromServer = fromServer;
     }
 }

@@ -39,7 +39,7 @@
 1. `:app:testDebugUnitTest`——测试是硬门槛，识别代码退化当天就能发现；
 2. `:app:assembleDebug` 构建 debug 包，并作为工作流产物 `xiangqi-debug-apk` 上传，在 Actions 页面直接下载。
 
-不再有签名的 release 包，也没有 tag 触发的发布流程：只有一个人用，装 debug 就够。
+`main` 上版本号变化后，`.github/workflows/publish-release.yml` 会构建 debug 与签名 release 两个 APK，并创建 `v<版本>` 的 GitHub Release；App 的「检查更新」读的就是这个 Release。日常自用仍可直接装 debug 包。
 
 版本号在 `app/build.gradle.kts` 的 `versionCode` / `versionName`，改了以后 debug 包名会跟着变。
 
@@ -54,7 +54,7 @@
 
 主界面点「启动」→ 允许录屏和悬浮窗权限 → 对局中点悬浮提示框取建议（启动后「启动」会变成「停止」，再点一下即可停止捕获）。提示框里给出推荐走法与一手备选（各带评分），需要时可在设置里打开识别到的 FEN；结果停留 10 秒后自动回到「点击识别」，识别失败也显示失败原因并在 10 秒后复位。走法只在点提示框时计算，不再自动轮询。每次点它都会自动存一条记录（识别到的盘面 + 那一帧截图），事后在主界面「记录」里回看。适合连续对弈时用。
 
-主界面「设置」可以调搜索深度（10–20，默认 16）和引擎线程数（0 = 自动，按核心数取）。深度越高越强、耗时越长；线程数的改动会在悬浮窗运行时重启引擎生效。还有「悬浮窗显示 FEN」（默认**关**，需要时再勾上）和「打开即启动」（默认开，打开 App 自动进入录屏授权并启动悬浮窗）。
+主界面「设置」可以调搜索深度（10–20，默认 16）和引擎线程数（0 = 自动，按核心数取）。深度越高越强、耗时越长；线程数的改动会在悬浮窗运行时重启引擎生效。还有「悬浮窗显示 FEN」（默认**关**，需要时再勾上）和「打开即启动」（默认开，打开 App 自动进入录屏授权并启动悬浮窗）。「服务端引擎优先」默认**关**；打开并填好地址后，分析会把 FEN 发给自建服务，失败自动回退本机引擎（见下面「服务端引擎」）。
 
 ## 首次使用：先校准
 
@@ -121,9 +121,28 @@
 
 认子窗口会**跟着棋盘步长缩放**：模板是固定 96px 的裁片，所以 720~1440 宽的屏幕都用同一套模板按屏幕比例裁切，`verify` 的 `readsTheSamePositionAtTheScalesScreensUse` 覆盖了这一点。
 
+## 服务端引擎（可选）
+
+手机上的识别已经够快（约 100 ms），所以服务端只做**引擎搜索**，不传截图：手机识别出 FEN 后把约 60 字节的 FEN 发到自建服务，服务端用桌面 Pikafish 搜完返回着法、评分和 PV。开关在「设置 → 服务端引擎优先」，默认关；打开后如果请求超时、出错或返回的着法不在 `legalMoves()` 里，App 会**静默回退本机引擎**，悬浮窗和选图页的行为不变。
+
+服务端在 `server/`：一个只用 Python 标准库的 `app.py`，自带 `/health` 和 `/analyse`，默认只监听 `127.0.0.1`。它需要一个 Linux 版 Pikafish 和配套的 `pikafish.nnue`（网络可以直接用 `app/src/main/assets/engine/pikafish.nnue`），编译和部署步骤、接口字段、安全注意事项见 `server/README.md`。
+
+最省事的部署方式是容器：镜像 `ghcr.io/jiangood/xiangqi-server`（amd64）由 CI 构建并发布，里面已经把 Pikafish 编译好。
+
+```bash
+docker compose -f server/docker-compose.yml pull
+docker compose -f server/docker-compose.yml up -d
+```
+
+手机端地址填 `http://<服务器 IP>:8765/analyse`。
+
+设计上只有一处代价：服务端只省算力，不省识别；手机上 95 ms 的识别远比上传一帧截图（1–3 MB）便宜，所以识别留在设备上。服务端不可用不应该让 App 失去建议，因此它永远是 best-effort，本机引擎始终是兜底。
+
 ## 已知限制
 
 - 只支持**arm64-v8a** 真机；APK 里没有 x86_64 库，所以用不了 x86_64 模拟器
+- 服务端引擎需要自己部署（`server/`），且手机能访问服务器；没有网络时自动用本机引擎
+- 服务端地址是运行时填写的，所以 App 允许明文 HTTP（`usesCleartextTraffic`）。服务端没有鉴权，只建议在可信局域网使用；跨公网请用 HTTPS 反向代理并加访问控制
 - 引擎 Pikafish 本体为 GPLv3；分发 APK 需遵守 GPL
 - APK 约 80MB，其中 50MB 是官方 NNUE 神经网络
 - 引擎是以**子进程**方式执行 `nativeLibraryDir/libpikafish.so` 的，所以打包必须用 `useLegacyPackaging = true`（`app/build.gradle.kts` 的 `packaging.jniLibs`）。用 AGP 默认打包时库留在 APK 里、`extractNativeLibs=false`，`nativeLibraryDir` 是空的，分析时会报「引擎文件缺失」。改完这个设置后，APK 里的 `.so` 会在安装时解压到该目录，引擎才能被拉起来
@@ -188,16 +207,20 @@
 
 **1.0.33**：移除飞刀库、开局库及相关棋谱数据，不再从历史棋谱库提供额外着法提示；保留截图识别、Pikafish 引擎分析、推荐走法、备选走法和历史记录。删除随 APK 打包的 SQLite 棋谱库、查询代码、生成器和专用测试，减少安装包体积与维护负担。
 
+**1.0.35**：新增可选的**服务端引擎**。识别仍留在手机上（约 100 ms），设置里打开「服务端引擎优先」后，只把 FEN（约 60 字节）POST 到自建服务，由桌面 Pikafish 搜索并返回着法、评分和 PV。开关默认关；请求超时、HTTP/JSON 出错或返回的着法不在 `legalMoves()` 内时，都会静默回退本机引擎，所以断网和服务端故障不会让提示消失。新增 `ServerEngine`（`HttpURLConnection` + `org.json`，2.5 s 连接 / 6 s 读取超时）、`EngineRouter`（服务端优先与回退，`Analysis.fromServer` 标记来源）、`CaptureService` 与 `ShotActivity` 的接入点；主界面设置区新增开关和地址输入，Manifest 增加 `INTERNET` 并允许明文 HTTP（地址是运行时填的，无法按域名白名单）。服务端在 `server/`：只用 Python 标准库的 `app.py`（Pikafish UCI、FEN 校验防注入、崩溃重启、SIGTERM 清理），配有 `Dockerfile` / `docker-compose.yml`；构建阶段编译 `Pikafish-2026-09-06`，镜像由 `.github/workflows/server-image.yml` 在推送 `v*` tag 时发布到 `ghcr.io/jiangood/xiangqi-server`（`latest` + `vX.Y.Z` + `sha-*`）。测试新增 `ServerEngineTest`（本地 `ServerSocket` HTTP 桩：解析、非法着法、`noLegalMoves`、HTTP 503）和 `server/test_app.py` 的 11 个用例。校准页的「用引擎试算」仍走本机引擎，保持它验证本机引擎链路的作用。另外，自动记录的 `diag_*.txt` 现在带一行 `timings:`（取帧/读图、识别、校验、引擎、绘制、总计），记录详情页也直接显示这一行，慢在哪一段不用再抓 logcat。
+
+**1.0.36**：新增**检查更新**。主界面「版本」区显示当前版本并提供「检查更新」按钮；启动时也会在后台静默查一次（成功检查后 24 小时内不重复），发现新版本才弹窗，显示版本号与 GitHub Release 说明，点「去下载」打开对应 Release 页自行安装 APK。只请求 `https://api.github.com/repos/jiangood/xiangqi/releases/latest`（直连，不走代理），不上传任何数据；超时、HTTP 错误、JSON 解析失败都静默忽略（只有手动检查才提示原因），不影响识别和引擎。版本比较放在纯 Java 的 `AppVersion`（`v` 前缀、缺省段、后缀、垃圾输入都有测试），网络与 JSON 在 `UpdateChecker`；版本号升到 1.0.36（versionCode 37）。`.github/workflows/publish-release.yml` 会在 push 到 main 时发布 `v<版本>` 的 debug + release APK，所以这个检查有真实目标。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest   # 86 个 JVM 单元测试（含真实识别验证）
+.\gradlew.bat :app:testDebugUnitTest   # 95 个 JVM 单元测试（含真实识别验证；桌面 Pikafish 用例缺引擎时 skip）
 .\gradlew.bat :app:assembleDebug
 ```
 
-`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜；`val/` 里每张红方在上的截图都经生产入口 `Recognition.readForPlayer` 翻正、以黑方为行棋方且走法可走）、照面将军判定、识别结果校验（缺将/超子/朝向反了）、引擎 UCI 输出的合法性闸门（`Uci.toMove` 要求落在 `legalMoves()` 内，拒绝斜走的车/零步/空起点，见 `UciTest`），以及在桌面 JVM 上跑 `BoardRecogniser` 本体；本机装有桌面 Pikafish 时另跑 `EngineRecommendationTest`。
+`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜；`val/` 里每张红方在上的截图都经生产入口 `Recognition.readForPlayer` 翻正、以黑方为行棋方且走法可走）、照面将军判定、识别结果校验（缺将/超子/朝向反了）、引擎 UCI 输出的合法性闸门（`Uci.toMove` 要求落在 `legalMoves()` 内，拒绝斜走的车/零步/空起点，见 `UciTest`），以及在桌面 JVM 上跑 `BoardRecogniser` 本体；服务端响应解析、非法着法回退由 `ServerEngineTest` 用本地 HTTP 桩覆盖；本机装有桌面 Pikafish 时另跑 `EngineRecommendationTest`。
 
 识别验证用桌面 OpenCV（`org.openpnp:opencv`）跑真实模板与 `val/` 里的真实截图。`app/build.gradle.kts` 在 `test*` 配置上排除了 Android 的 `org.opencv:opencv` AAR——两套 `org.opencv.*` 会抢同一个原生库的注册，必须只留桌面绑定。测试间的公共部分（模板加载、图片解码、合法性规则、ASCII 盘面）都收在 `verify/Fixtures.java`，判定规则只有一份。
 
@@ -222,7 +245,7 @@
 adb pull /sdcard/Android/data/com.happy.xiangqi/files/diagnostics
 ```
 
-每条记录是一对文件 `diag_<时间戳>.txt` + `.png`：截帧（识别时真正读到的那一帧）、时间、入口（`overlay` / `shot`）、识别到的盘面（FEN + 文本盘面 + 几何/置信度）、推荐着法与评分，以及该次搜索的引擎原始 UCI 回包；识别失败的那次也会记下失败原因。只保留最近 40 条，避免无限增长。
+每条记录是一对文件 `diag_<时间戳>.txt` + `.png`：截帧（识别时真正读到的那一帧）、时间、入口（`overlay` / `shot`）、各主要阶段的耗时（`timings:` 一行：取帧/读图、识别、校验、引擎、绘制与总计）、识别到的盘面（FEN + 文本盘面 + 几何/置信度）、推荐着法与评分，以及该次搜索的引擎原始 UCI 回包；识别失败的那次也会记下失败原因与已走过阶段的耗时。只保留最近 40 条，避免无限增长。
 
 主界面「记录」点进去就是记录列表（最新在前）：一行显示推荐着法、入口与时间，点开看那一帧截图和完整报告，长按可删单条，右上角「清空」清空全部。不再有手动「记错」按钮——记录是自动的。
 

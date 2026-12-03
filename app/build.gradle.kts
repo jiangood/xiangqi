@@ -6,8 +6,8 @@ plugins {
  * Version, in one place because the APK file name is built from it: a downloaded file should
  * say which build it is without anyone having to sha256 it.
  */
-val appVersionCode = 35
-val appVersionName = "1.0.34"
+val appVersionCode = 37
+val appVersionName = "1.0.36"
 
 android {
     namespace = "com.happy.xiangqi"
@@ -72,6 +72,8 @@ android {
     }
     buildFeatures {
         viewBinding = true
+        // Read the installed version for the update check (BuildConfig.VERSION_NAME).
+        buildConfig = true
     }
     packaging {
         resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*")

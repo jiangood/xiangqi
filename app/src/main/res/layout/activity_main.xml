@@ -124,11 +124,75 @@
             android:textColor="#BDBDBD"
             android:textSize="13sp" />
 
+        <CheckBox
+            android:id="@+id/checkServer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="服务端引擎优先（连不上自动回退本机）"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/editServerUrl"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="http://192.168.1.10:8765/analyse"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:maxLines="1"
+            android:textColor="#BDBDBD"
+            android:textColorHint="#6E6E6E"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/textServerHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="服务端只收 FEN（约 60 字节），不上传截图；超时或出错时静默改用本机引擎。"
+            android:textColor="#8A8A8A"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="深度越高越强、耗时越长；线程数 0 = 自动。线程数改动会在悬浮窗运行时重启引擎生效。"
+            android:textColor="#8A8A8A"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="版本"
+            android:textColor="#9E9E9E"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/textVersion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/buttonCheckUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="检查更新" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="从 GitHub Releases 读取最新版本；断网或失败不影响使用。"
             android:textColor="#8A8A8A"
             android:textSize="12sp" />
 

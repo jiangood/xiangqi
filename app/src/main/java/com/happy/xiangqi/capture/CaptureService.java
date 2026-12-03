@@ -30,6 +30,7 @@ import androidx.core.app.NotificationCompat;
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.core.Diagnostics;
 import com.happy.xiangqi.engine.Analysis;
+import com.happy.xiangqi.engine.EngineRouter;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
 import com.happy.xiangqi.ui.MainActivity;
@@ -42,6 +43,7 @@ import com.happy.xiangqi.vision.Recognition;
 import org.opencv.core.Mat;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -246,8 +248,27 @@ public class CaptureService extends Service {
      * here means the engine could not be revived and the caller has already been told.
      */
     private Analysis analyseWithRestart(PikafishEngine eng, String fen) {
+        int depth = Advisor.getSettings().getSearchDepth();
+        // Server first when the user opted in; a null result means "not available", not "no move".
+        Analysis server = EngineRouter.tryServer(fen, depth, MULTI_PV);
+        if (server != null) {
+            return server;
+        }
+        PikafishEngine local = eng;
+        if (local == null) {
+            try {
+                local = startEngine();
+                engine = local;
+            } catch (Throwable t) {
+                Log.e(TAG, "local engine could not start", t);
+                if (overlay != null) {
+                    overlay.showMessage("引擎不可用：" + t.getMessage());
+                }
+                return null;
+            }
+        }
         try {
-            return eng.analyseDepth(fen, Advisor.getSettings().getSearchDepth(), MULTI_PV);
+            return local.analyseDepth(fen, depth, MULTI_PV);
         } catch (RuntimeException first) {
             Log.w(TAG, "engine search failed, restarting: " + first.getMessage());
             PikafishEngine fresh;
@@ -267,7 +288,7 @@ public class CaptureService extends Service {
                 return null;
             }
             try {
-                return fresh.analyseDepth(fen, Advisor.getSettings().getSearchDepth(), MULTI_PV);
+                return fresh.analyseDepth(fen, depth, MULTI_PV);
             } catch (RuntimeException second) {
                 Log.e(TAG, "engine search failed again", second);
                 if (overlay != null) {
@@ -307,6 +328,7 @@ public class CaptureService extends Service {
      * dumped for inspection and reported on the caption instead of being sent to the engine.
      */
     private void runPipeline() {
+        Diagnostics.Timings timings = new Diagnostics.Timings();
         ImageReader reader = imageReader;
         if (reader == null) {
             if (overlay != null) {
@@ -318,6 +340,7 @@ public class CaptureService extends Service {
             overlay.showBubble("识别中…");
         }
         Bitmap bmp = grabOnce(reader);
+        timings.mark("取帧");
         if (bmp == null) {
             if (overlay != null) {
                 overlay.showMessage("截图失败，请重试");
@@ -333,10 +356,12 @@ public class CaptureService extends Service {
         } finally {
             mat.release();
         }
+        timings.mark("识别");
         Advisor.publishReading(reading);
 
         // The board area must hold a plausible position before anything else happens.
         List<String> problems = validate(reading);
+        timings.mark("校验");
         if (!problems.isEmpty()) {
             Log.w(TAG, "recognition problems: " + problems);
             // A tap that reads a board but fails validation is still archived: every 支招 is
@@ -344,7 +369,7 @@ public class CaptureService extends Service {
             Log.w(TAG, "reading fen=" + reading.toFen().split(" ")[0]
                     + " conf=" + reading.confidence + " flipped=" + reading.flipped
                     + " geo=" + reading.geometry);
-            archive(reading, null, null, bmp, "识别有误：" + problems.get(0));
+            archive(reading, null, null, bmp, "识别有误：" + problems.get(0), timings);
             // Say which check failed rather than a bare "可能有误": the message is the only
             // clue the user has about whether to recalibrate, re-shoot or check the board.
             if (overlay != null) {
@@ -355,26 +380,21 @@ public class CaptureService extends Service {
 
         String fen = reading.toFen();
         PikafishEngine eng = engine;
-        if (eng == null) {
-            archive(reading, null, null, bmp, "引擎未就绪");
-            if (overlay != null) {
-                overlay.showMessage("引擎未就绪");
-            }
-            return;
-        }
-
         if (overlay != null) {
             overlay.showBubble("引擎思考中…");
         }
         Analysis analysis = analyseWithRestart(eng, fen);
+        timings.mark("引擎");
         if (analysis == null) {
-            archive(reading, null, null, bmp, "引擎异常");
+            archive(reading, null, null, bmp, "引擎异常", timings);
             return;
         }
         // Deliver first, archive afterwards: every completed recommendation is still recorded,
         // but the PNG write no longer sits between the search finishing and the caption.
-        PikafishEngine done = engine;
-        List<String> transcript = done != null ? new ArrayList<>(done.lastExchange()) : null;
+        List<String> transcript = analysis.fromServer
+                ? Collections.<String>emptyList()
+                : (engine != null ? new ArrayList<>(engine.lastExchange())
+                        : Collections.<String>emptyList());
         Advisor.publishAnalysis(analysis);
         MoveAdvice best = analysis.best;
         if (best == null) {
@@ -385,7 +405,7 @@ public class CaptureService extends Service {
                         ? "引擎没有给出走法（已经绝杀或将死）"
                         : "引擎没有给出可执行的着法");
             }
-            archive(reading, analysis, transcript, bmp, "auto");
+            archive(reading, analysis, transcript, bmp, "auto", timings);
             return;
         }
         Log.i(TAG, "advice " + best.chinese + " score=" + best.scoreText() + " depth=" + analysis.depth);
@@ -394,15 +414,16 @@ public class CaptureService extends Service {
             // already on screen a moment ago and stay under the recommendation.
             overlay.showAdvice(analysis);
         }
-        archive(reading, analysis, transcript, bmp, "auto");
+        archive(reading, analysis, transcript, bmp, "auto", timings);
     }
 
     /** Write a record on the archiving thread; that thread also recycles the frame. */
     private void archive(BoardReading reading, Analysis analysis, List<String> transcript,
-                         Bitmap bmp, String reason) {
+                         Bitmap bmp, String reason, Diagnostics.Timings timings) {
         recordExecutor.execute(() -> {
             try {
-                Diagnostics.record(this, "overlay", reason, reading, analysis, transcript, bmp);
+                Diagnostics.record(this, "overlay", reason, reading, analysis, transcript, bmp,
+                        timings);
             } catch (Throwable t) {
                 Log.w(TAG, "cannot archive the recommendation", t);
             } finally {

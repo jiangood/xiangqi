@@ -89,6 +89,45 @@ public class Settings {
         sp.edit().putBoolean("auto_start", v).apply();
     }
 
+    /**
+     * Whether searches should try the self-hosted server engine first. Default off: the app is
+     * offline by design, and the server path is only an opt-in for a stronger machine. Every
+     * call site still falls back to the bundled engine when the request fails.
+     */
+    public boolean isServerEnabled() {
+        return sp.getBoolean("server_enabled", false);
+    }
+
+    public void setServerEnabled(boolean v) {
+        sp.edit().putBoolean("server_enabled", v).apply();
+    }
+
+    /** Full URL of the server endpoint, e.g. {@code http://192.168.1.10:8765/analyse}. */
+    public String getServerUrl() {
+        return sp.getString("server_url", "").trim();
+    }
+
+    public void setServerUrl(String v) {
+        sp.edit().putString("server_url", v == null ? "" : v.trim()).apply();
+    }
+
+    /** True when the server engine is both switched on and has somewhere to send the FEN. */
+    public boolean isServerUsable() {
+        return isServerEnabled() && !getServerUrl().isEmpty();
+    }
+
+    /**
+     * Epoch millis of the last successful "is there a new release?" check; 0 means never. The
+     * startup check runs at most once a day, and only a successful check moves this forward.
+     */
+    public long getLastUpdateCheck() {
+        return sp.getLong("update_checked_at", 0L);
+    }
+
+    public void setLastUpdateCheck(long v) {
+        sp.edit().putLong("update_checked_at", v).apply();
+    }
+
     /** Calibration overrides, stored as fractions; null means use the built-in default. */
     public BoardGeometry getCustomGeometry() {
         if (!sp.contains("geo")) {

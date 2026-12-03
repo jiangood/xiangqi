@@ -153,6 +153,7 @@ public class RecordsActivity extends AppCompatActivity {
 
         TextView title = new TextView(this);
         title.setText(entryLabel(r.where) + "  " + orUnknown(r.time)
+                + (r.timings == null ? "" : "\n耗时  " + r.timings.replace(" | ", "  ·  "))
                 + (r.fen == null ? "" : "\n" + r.fen));
         title.setTextColor(0xFFFFFFFF);
         title.setTextSize(14f);

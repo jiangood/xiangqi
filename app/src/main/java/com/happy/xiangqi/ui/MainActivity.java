@@ -1,6 +1,7 @@
 package com.happy.xiangqi.ui;
 
 import android.Manifest;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionConfig;
@@ -8,21 +9,35 @@ import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
+import android.widget.EditText;
 import android.widget.SeekBar;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
+import com.happy.xiangqi.BuildConfig;
 import com.happy.xiangqi.capture.CaptureService;
 import com.happy.xiangqi.core.Advisor;
+import com.happy.xiangqi.core.AppVersion;
 import com.happy.xiangqi.core.Settings;
+import com.happy.xiangqi.core.UpdateChecker;
 import com.happy.xiangqi.databinding.ActivityMainBinding;
 import com.happy.xiangqi.engine.PikafishEngine;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 public class MainActivity extends AppCompatActivity {
+
+    /** Startup check runs at most this often; the button always checks. */
+    private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000;
 
     private ActivityMainBinding b;
     private ActivityResultLauncher<Intent> projectionLauncher;
@@ -31,6 +46,10 @@ public class MainActivity extends AppCompatActivity {
     /** Guards auto-start so returning from the consent dialog does not prompt again. */
     private boolean autoStartRequested;
     private boolean autoStartPermissionSent;
+    /** One background check at a time; the button is disabled while it runs. */
+    private boolean updateCheckRunning;
+    private boolean autoUpdateChecked;
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
 
         b.buttonPickShot.setOnClickListener(v -> pickShotLauncher.launch("image/*"));
         setupSettings();
+        setupUpdate();
         b.buttonRecords.setOnClickListener(v ->
                 startActivity(new Intent(this, RecordsActivity.class)));
         b.buttonStartStop.setOnClickListener(v -> {
@@ -98,6 +118,13 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         updateStartStop();
         maybeAutoStart();
+        maybeAutoCheckUpdate();
+    }
+
+    @Override
+    protected void onDestroy() {
+        updateExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     /**
@@ -195,6 +222,137 @@ public class MainActivity extends AppCompatActivity {
         b.checkAutoStart.setChecked(settings.isAutoStart());
         b.checkAutoStart.setOnCheckedChangeListener(
                 (button, checked) -> settings.setAutoStart(checked));
+
+        b.checkServer.setChecked(settings.isServerEnabled());
+        b.editServerUrl.setText(settings.getServerUrl());
+        showServerFields(settings.isServerEnabled());
+        bindServerField(b.editServerUrl, settings);
+        b.checkServer.setOnCheckedChangeListener((button, checked) -> {
+            settings.setServerEnabled(checked);
+            showServerFields(checked);
+            if (checked && settings.getServerUrl().isEmpty()) {
+                toast("请填写服务端地址，否则会自动使用本机引擎");
+            }
+        });
+    }
+
+    /** Current version plus the manual check button. */
+    private void setupUpdate() {
+        b.textVersion.setText("当前版本 " + BuildConfig.VERSION_NAME);
+        b.buttonCheckUpdate.setOnClickListener(v -> checkForUpdates(true));
+    }
+
+    /**
+     * Silent startup check, at most once a day. It only speaks up when there is a newer release;
+     * being offline is the normal case for this app and must not produce a prompt.
+     */
+    private void maybeAutoCheckUpdate() {
+        if (autoUpdateChecked) {
+            return;
+        }
+        autoUpdateChecked = true;
+        long last = Advisor.getSettings().getLastUpdateCheck();
+        if (last > 0 && System.currentTimeMillis() - last < UPDATE_CHECK_INTERVAL_MS) {
+            return;
+        }
+        checkForUpdates(false);
+    }
+
+    /**
+     * Ask GitHub for the latest release off the main thread. A manual check reports failures and
+     * the up-to-date case; the automatic one stays quiet unless a newer version exists.
+     */
+    private void checkForUpdates(boolean manual) {
+        if (updateCheckRunning) {
+            return;
+        }
+        updateCheckRunning = true;
+        b.buttonCheckUpdate.setEnabled(false);
+        if (manual) {
+            b.buttonCheckUpdate.setText("检查中…");
+        }
+        updateExecutor.execute(() -> {
+            UpdateChecker.Latest latest = null;
+            String error = null;
+            try {
+                latest = UpdateChecker.fetchLatest();
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            final UpdateChecker.Latest found = latest;
+            final String failure = error;
+            runOnUiThread(() -> {
+                updateCheckRunning = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                b.buttonCheckUpdate.setEnabled(true);
+                b.buttonCheckUpdate.setText("检查更新");
+                if (found == null) {
+                    if (manual) {
+                        toast("检查失败：" + (failure == null ? "网络不可用" : failure));
+                    }
+                    return;
+                }
+                // Only a successful check counts as "checked"; an offline launch retries next time.
+                Advisor.getSettings().setLastUpdateCheck(System.currentTimeMillis());
+                if (!AppVersion.isNewer(found.version, BuildConfig.VERSION_NAME)) {
+                    if (manual) {
+                        toast("已是最新版本（" + BuildConfig.VERSION_NAME + "）");
+                    }
+                    return;
+                }
+                showUpdateDialog(found);
+            });
+        });
+    }
+
+    private void showUpdateDialog(UpdateChecker.Latest latest) {
+        StringBuilder message = new StringBuilder();
+        message.append("当前版本 ").append(BuildConfig.VERSION_NAME)
+                .append("，最新版本 ").append(latest.version).append("。");
+        if (!latest.notes.isEmpty()) {
+            message.append("\n\n").append(latest.notes);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("发现新版本 v" + latest.version)
+                .setMessage(message.toString())
+                .setPositiveButton("去下载", (dialog, which) -> openReleasePage(latest.pageUrl))
+                .setNegativeButton("以后再说", null)
+                .show();
+    }
+
+    private void openReleasePage(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            // No browser on the device: at least leave the address where the user can copy it.
+            toast("没有可用的浏览器，请访问：" + url);
+        }
+    }
+
+    /** The URL only matters when the server switch is on. */
+    private void showServerFields(boolean show) {
+        b.editServerUrl.setVisibility(show ? View.VISIBLE : View.GONE);
+        b.textServerHint.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** Persist on every keystroke: the capture service reads the URL on its next search. */
+    private void bindServerField(EditText field, Settings settings) {
+        field.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                settings.setServerUrl(s.toString());
+            }
+        });
     }
 
     private void showDepth(int depth) {

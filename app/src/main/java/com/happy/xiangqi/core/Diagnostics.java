@@ -39,8 +39,8 @@ import java.util.Locale;
  * <p>Each record is a pair:
  * <ul>
  *   <li>{@code diag_<timestamp>.txt} — when, which entry point, the recognised board (FEN, text
- *       grid, geometry, confidence), the recommended move and score, and the raw UCI exchange from
- *       that search;</li>
+ *       grid, geometry, confidence), the duration of each main stage, the recommended move and
+ *       score, and the raw UCI exchange from that search;</li>
  *   <li>{@code diag_<timestamp>.png} — the frame that was read, so the board can be checked against
  *       what the app saw.</li>
  * </ul>
@@ -86,6 +86,17 @@ public final class Diagnostics {
     public static File record(Context context, String where, String reason,
                               BoardReading reading, Analysis analysis,
                               List<String> transcript, Bitmap frame) {
+        return record(context, where, reason, reading, analysis, transcript, frame, null);
+    }
+
+    /**
+     * As {@link #record(Context, String, String, BoardReading, Analysis, List, Bitmap)}, plus the
+     * per-stage durations. They are written near the top of the report, so the detail view shows
+     * where a slow capture spent its time without pulling a logcat.
+     */
+    public static File record(Context context, String where, String reason,
+                              BoardReading reading, Analysis analysis,
+                              List<String> transcript, Bitmap frame, Timings timings) {
         synchronized (LOCK) {
             File folder = dir(context);
             String stamp = STAMP.format(new Date());
@@ -95,6 +106,9 @@ public final class Diagnostics {
             body.append("time: ").append(HUMAN.format(new Date())).append('\n');
             body.append("where: ").append(where).append('\n');
             body.append("reason: ").append(reason == null ? "(none)" : reason).append('\n');
+            if (timings != null) {
+                body.append(timings.render());
+            }
             if (reading != null) {
                 body.append("fen: ").append(reading.toFen()).append('\n');
                 body.append("pieceCount: ").append(reading.getPieceCount()).append('\n');
@@ -155,18 +169,66 @@ public final class Diagnostics {
         public final String move;
         /** FEN of the recognised position, or null. */
         public final String fen;
+        /** Per-stage durations from the report, or null for a record written without timings. */
+        public final String timings;
         /** The whole report, for the detail view. */
         public final String body;
 
         Record(File text, File image, String time, String where,
-               String move, String fen, String body) {
+               String move, String fen, String timings, String body) {
             this.text = text;
             this.image = image;
             this.time = time;
             this.where = where;
             this.move = move;
             this.fen = fen;
+            this.timings = timings;
             this.body = body;
+        }
+    }
+
+    /**
+     * Wall-clock durations of the main stages of one recommendation. {@link #mark(String)} closes
+     * the stage that was running and starts the next one, so the printed line is contiguous from
+     * construction (or from the first {@code 读图}/{@code 取帧} mark) to the last mark. It is
+     * written as one line so the record detail can show it without a special section, and so it
+     * still reads well when the file is pulled over adb.
+     */
+    public static final class Timings {
+
+        private final List<String> labels = new ArrayList<>();
+        private final List<Long> millis = new ArrayList<>();
+        private final long startAt = System.currentTimeMillis();
+        private long lastAt = startAt;
+
+        /** Close the current stage and open one called {@code label}. */
+        public synchronized Timings mark(String label) {
+            long now = System.currentTimeMillis();
+            labels.add(label);
+            millis.add(now - lastAt);
+            lastAt = now;
+            return this;
+        }
+
+        /** Time from construction to the last mark. */
+        public synchronized long totalMs() {
+            return lastAt - startAt;
+        }
+
+        /** The one-line block written into the record body. */
+        private synchronized String render() {
+            StringBuilder sb = new StringBuilder("timings: ");
+            for (int i = 0; i < labels.size(); i++) {
+                if (i > 0) {
+                    sb.append(" | ");
+                }
+                sb.append(labels.get(i)).append(' ').append(millis.get(i)).append(" ms");
+            }
+            if (!labels.isEmpty()) {
+                sb.append(" | ");
+            }
+            sb.append("总计 ").append(totalMs()).append(" ms\n");
+            return sb.toString();
         }
     }
 
@@ -195,6 +257,7 @@ public final class Diagnostics {
         String time = field(body, "time:");
         String where = field(body, "where:");
         String fen = field(body, "fen:");
+        String timings = field(body, "timings:");
         String move;
         String best = field(body, "best:");
         if (best == null) {
@@ -208,7 +271,7 @@ public final class Diagnostics {
         }
         String base = text.getName().substring(0, text.getName().length() - 4);
         File image = new File(folder, base + ".png");
-        return new Record(text, image, time, where, move, fen, body);
+        return new Record(text, image, time, where, move, fen, timings, body);
     }
 
     /** The value of a {@code key: value} line, or null. */

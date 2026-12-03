@@ -1,0 +1,12 @@
+.git
+.github
+.gradle
+.idea
+**/build
+local.properties
+app/src/test
+tools
+*.apk
+server/pikafish
+server/pikafish.nnue
+server/__pycache__

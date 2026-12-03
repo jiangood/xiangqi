@@ -1,0 +1,221 @@
+package com.happy.xiangqi.engine;
+
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Optional server-side Pikafish, reached over a tiny JSON API.
+ *
+ * <p>The server only ever sees the FEN (about 60 bytes), never the screenshot: recognition stays
+ * on the device, where it already takes ~100 ms. That keeps the upload cost negligible and means
+ * the app can fall back to the bundled engine on any failure without changing what the user sees.
+ *
+ * <p>Every move that comes back passes the same {@link Uci#toMove} gate as the local engine, so a
+ * bad or stale server answer is rejected instead of being drawn on the board. A rejected answer
+ * is reported as an exception; callers treat that as "server unavailable" and use the local engine.
+ *
+ * <p>No Android types beyond {@code Log} are used here, so the JVM test can drive it against a
+ * local {@code ServerSocket} HTTP stub.
+ */
+public final class ServerEngine {
+
+    private static final String TAG = "ServerEngine";
+
+    /** A slow phone network plus a depth-20 search still fits; beyond this the local engine wins. */
+    public static final int CONNECT_TIMEOUT_MS = 2_500;
+    public static final int READ_TIMEOUT_MS = 6_000;
+
+    private ServerEngine() {
+    }
+
+    /**
+     * Ask the server endpoint for a search of {@code fen}.
+     *
+     * @param endpoint full URL such as {@code http://192.168.1.10:8765/analyse}
+     * @throws IllegalStateException on any transport, protocol or legality failure
+     */
+    public static Analysis analyse(String endpoint, String fen, int depth, int multiPv) {
+        long t0 = System.currentTimeMillis();
+        JSONObject body = new JSONObject();
+        try {
+            body.put("fen", fen);
+            body.put("depth", depth);
+            body.put("multipv", Math.max(1, multiPv));
+        } catch (JSONException e) {
+            throw new IllegalStateException("服务端请求构造失败：" + e.getMessage(), e);
+        }
+        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(endpoint).openConnection();
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json");
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(payload);
+            }
+
+            int code = connection.getResponseCode();
+            InputStream in = code >= 200 && code < 300
+                    ? connection.getInputStream()
+                    : connection.getErrorStream();
+            String response = readAll(in);
+            if (code < 200 || code >= 300) {
+                throw new IllegalStateException(
+                        "服务端返回 HTTP " + code + "：" + abbreviate(response));
+            }
+            return parse(fen, new JSONObject(response),
+                    System.currentTimeMillis() - t0);
+        } catch (IOException | JSONException e) {
+            throw new IllegalStateException("服务端引擎不可用：" + e.getMessage(), e);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /**
+     * Turn the server's JSON into the same {@link Analysis} shape the local engine produces.
+     * Package-private so the JVM test can feed it a fixture without a socket.
+     */
+    static Analysis parse(String fen, JSONObject root, long roundTripMs) {
+        Position pos = new Position();
+        if (!pos.setFen(fen)) {
+            throw new IllegalStateException("局面 FEN 不可用：" + fen);
+        }
+
+        String bestMove = root.optString("bestmove", "").trim();
+        boolean bestSaysNone = "(none)".equals(bestMove) || "0000".equals(bestMove);
+        boolean noLegalMoves = root.optBoolean("noLegalMoves", false) || bestSaysNone;
+
+        List<MoveAdvice> candidates = new ArrayList<>();
+        JSONArray lines = root.optJSONArray("lines");
+        if (lines != null) {
+            for (int i = 0; i < lines.length(); i++) {
+                JSONObject line = lines.optJSONObject(i);
+                if (line == null) {
+                    continue;
+                }
+                List<String> pv = new ArrayList<>();
+                JSONArray pvArray = line.optJSONArray("pv");
+                if (pvArray != null) {
+                    for (int j = 0; j < pvArray.length(); j++) {
+                        String token = pvArray.optString(j, "");
+                        if (!token.isEmpty()) {
+                            pv.add(token);
+                        }
+                    }
+                }
+                String move = line.optString("move", "");
+                if (move.isEmpty() && !pv.isEmpty()) {
+                    move = pv.get(0);
+                }
+                Integer packed = Uci.toMove(move, pos);
+                if (packed == null) {
+                    // A stale or corrupted line is dropped; a legal sibling can still be used.
+                    continue;
+                }
+                candidates.add(new MoveAdvice(
+                        packed,
+                        move,
+                        Notation.toChinese(pos, packed),
+                        optInteger(line, "scoreCp"),
+                        optInteger(line, "mateIn"),
+                        pv));
+            }
+        }
+
+        if (!bestSaysNone && !bestMove.isEmpty()) {
+            Integer packed = Uci.toMove(bestMove, pos);
+            if (packed == null) {
+                throw new IllegalStateException("服务端返回的着法不合法：" + bestMove);
+            }
+            int existing = indexOfUci(candidates, bestMove);
+            if (existing > 0) {
+                // Keep the score/PV that belongs to the authoritative bestmove.
+                candidates.add(0, candidates.remove(existing));
+            } else if (existing < 0) {
+                candidates.add(0, new MoveAdvice(
+                        packed,
+                        bestMove,
+                        Notation.toChinese(pos, packed),
+                        null,
+                        null,
+                        Collections.singletonList(bestMove)));
+            }
+        }
+
+        MoveAdvice best = candidates.isEmpty() ? null : candidates.get(0);
+        if (best == null && !noLegalMoves) {
+            throw new IllegalStateException("服务端没有返回可执行的着法");
+        }
+
+        long engineMs = root.optLong("timeMs", 0L);
+        Log.d(TAG, "server answered in " + roundTripMs + " ms, engine " + engineMs + " ms");
+        return new Analysis(
+                fen,
+                best,
+                candidates,
+                root.optInt("depth", 0),
+                root.optLong("nodes", 0L),
+                root.optString("engine", "服务端 Pikafish"),
+                engineMs > 0 ? engineMs : roundTripMs,
+                noLegalMoves && best == null,
+                true);
+    }
+
+    private static int indexOfUci(List<MoveAdvice> candidates, String uci) {
+        for (int i = 0; i < candidates.size(); i++) {
+            if (uci.equals(candidates.get(i).uci)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static Integer optInteger(JSONObject object, String key) {
+        if (!object.has(key) || object.isNull(key)) {
+            return null;
+        }
+        return object.optInt(key, 0);
+    }
+
+    private static String readAll(InputStream in) throws IOException {
+        if (in == null) {
+            return "";
+        }
+        try (InputStream input = in;
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = input.read(buffer)) >= 0) {
+                out.write(buffer, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String abbreviate(String text) {
+        String oneLine = text == null ? "" : text.replace('\n', ' ').trim();
+        return oneLine.length() <= 160 ? oneLine : oneLine.substring(0, 160) + "…";
+    }
+}

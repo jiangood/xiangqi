@@ -25,6 +25,7 @@ import com.happy.xiangqi.capture.BmpMat;
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.core.Diagnostics;
 import com.happy.xiangqi.engine.Analysis;
+import com.happy.xiangqi.engine.EngineRouter;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
 import com.happy.xiangqi.vision.AndroidTemplateSource;
@@ -41,6 +42,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -81,6 +83,7 @@ public class ShotActivity extends AppCompatActivity {
             status.setText("没有收到图片");
             return;
         }
+        Diagnostics.Timings timings = new Diagnostics.Timings();
         Bitmap bmp = null;
         try {
             bmp = load(uri);
@@ -98,7 +101,8 @@ public class ShotActivity extends AppCompatActivity {
         Thread warm = new Thread(this::startEngineQuietly, "xiangqi-engine-start");
         warm.setDaemon(true);
         warm.start();
-        run();
+        timings.mark("读图");
+        run(timings);
     }
 
     private Bitmap load(Uri uri) throws IOException {
@@ -200,6 +204,7 @@ public class ShotActivity extends AppCompatActivity {
                 if (uri == null) {
                     return;
                 }
+                Diagnostics.Timings timings = new Diagnostics.Timings();
                 Bitmap bmp = null;
                 try {
                     bmp = load(uri);
@@ -214,11 +219,12 @@ public class ShotActivity extends AppCompatActivity {
                 }
                 source = bmp;
                 image.setImageBitmap(bmp);
-                run();
+                timings.mark("读图");
+                run(timings);
             });
 
     /** Recognise, validate, then search. Re-entrant: a run still in flight is left to finish. */
-    private void run() {
+    private void run(Diagnostics.Timings timings) {
         final Bitmap bmp = source;
         if (bmp == null) {
             return;
@@ -248,29 +254,40 @@ public class ShotActivity extends AppCompatActivity {
                 } finally {
                     mat.release();
                 }
+                timings.mark("识别");
 
                 List<String> problems = BoardValidator.validate(read);
+                timings.mark("校验");
                 if (!problems.isEmpty()) {
                     show(read, null, join(problems, "；"), System.currentTimeMillis() - t0);
                     return;
                 }
 
                 // The engine was started in onCreate; this only waits if it is still coming up.
-                ensureEngineStarted();
-                PikafishEngine eng = engine;
-                Analysis result = eng.analyseDepth(
-                        read.toFen(), Advisor.getSettings().getSearchDepth(), 1);
+                // The server path is opt-in, so a failure here simply falls through to it.
+                int depth = Advisor.getSettings().getSearchDepth();
+                String fen = read.toFen();
+                Analysis result = EngineRouter.tryServer(fen, depth, 1);
+                List<String> transcript = Collections.emptyList();
+                if (result == null) {
+                    ensureEngineStarted();
+                    PikafishEngine eng = engine;
+                    result = eng.analyseDepth(fen, depth, 1);
+                    transcript = new ArrayList<>(eng.lastExchange());
+                }
+                timings.mark("引擎");
                 analysis = result;
                 Advisor.publishReading(read);
                 Advisor.publishAnalysis(result);
                 long elapsed = System.currentTimeMillis() - t0;
                 show(read, result, null, elapsed);
+                timings.mark("绘制");
                 // Archive the recommendation automatically; the record list on the main screen is
                 // where it is reviewed, so there is no manual save button. It goes after the
                 // result because PNG-compressing a full frame takes ~0.8 s.
                 try {
                     Diagnostics.record(this, "shot", "auto", read, result,
-                            new ArrayList<>(eng.lastExchange()), bmp);
+                            transcript, bmp, timings);
                 } catch (Throwable archiveFailure) {
                     // A failed diagnostic copy must not replace an answer that is already shown.
                     Log.w(TAG, "cannot archive the recommendation", archiveFailure);
