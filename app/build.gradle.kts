@@ -9,6 +9,21 @@ plugins {
 val appVersionCode = 37
 val appVersionName = "1.0.36"
 
+/**
+ * Release signing comes from the environment (GitHub Actions secrets, or a local shell). It is
+ * also used for debug builds when present: CI otherwise generates a fresh debug keystore on every
+ * run, so consecutive CI debug APKs would not install over each other ("签名不一致"). With one
+ * stable certificate for both variants, any CI build can replace the previous one.
+ */
+val releaseStorePath = System.getenv("RELEASE_STORE_FILE")
+val releaseStorePasswordValue = System.getenv("RELEASE_STORE_PASSWORD")
+val releaseKeyAliasValue = System.getenv("RELEASE_KEY_ALIAS")
+val releaseKeyPasswordValue = System.getenv("RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = !releaseStorePath.isNullOrBlank()
+        && !releaseStorePasswordValue.isNullOrBlank()
+        && !releaseKeyAliasValue.isNullOrBlank()
+        && !releaseKeyPasswordValue.isNullOrBlank()
+
 android {
     namespace = "com.happy.xiangqi"
     compileSdk = 35
@@ -32,14 +47,12 @@ android {
     signingConfigs {
         create("release") {
             // Signing credentials are supplied by GitHub Actions secrets.
-            val keystorePath = System.getenv("RELEASE_STORE_FILE")
-            val storePasswordValue = System.getenv("RELEASE_STORE_PASSWORD")
-            val keyAliasValue = System.getenv("RELEASE_KEY_ALIAS")
-            val keyPasswordValue = System.getenv("RELEASE_KEY_PASSWORD")
-            if (!keystorePath.isNullOrBlank()) storeFile = rootProject.file(keystorePath)
-            if (!storePasswordValue.isNullOrBlank()) storePassword = storePasswordValue
-            if (!keyAliasValue.isNullOrBlank()) keyAlias = keyAliasValue
-            if (!keyPasswordValue.isNullOrBlank()) keyPassword = keyPasswordValue
+            if (!releaseStorePath.isNullOrBlank()) storeFile = rootProject.file(releaseStorePath)
+            if (!releaseStorePasswordValue.isNullOrBlank()) {
+                storePassword = releaseStorePasswordValue
+            }
+            if (!releaseKeyAliasValue.isNullOrBlank()) keyAlias = releaseKeyAliasValue
+            if (!releaseKeyPasswordValue.isNullOrBlank()) keyPassword = releaseKeyPasswordValue
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
@@ -55,6 +68,11 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // Same certificate as the release APK in CI, so updates install over each other.
+            // A local build without the signing env vars keeps using the machine debug key.
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

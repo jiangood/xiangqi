@@ -28,7 +28,7 @@
 
 以前还出 x86_64 和 universal 两个包，但那是 58 MB 的下载量给没人用的架构，已去掉。APK 里只有 `arm64-v8a` 的 native 库（OpenCV、Pikafish）加 50 MB 的 NNUE 网络。
 
-这个 App 只有一个人用，日常装的就是 debug 包，用本机调试签名（`~/.android/debug.keystore`），不涉及 `release.jks`；debuggable 打开，方便接 `logcat` 和调试器。换机器后若签名不一致，先卸载旧包再装。
+这个 App 只有一个人用，日常装 debug 或 release 包都可以。CI 用同一把长期 release 证书签 debug 与 release 两种包，所以后续任何 CI 构建都能直接覆盖安装；证书通过 GitHub Actions secrets 提供（`RELEASE_KEYSTORE_BASE64` / `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`），keystore 文件不进仓库。本地构建若不带这四个环境变量，debug 包仍用本机 `~/.android/debug.keystore`，与 CI 包签名不同，第一次换装 CI 包时需要先卸载旧包。debuggable 打开，方便接 `logcat` 和调试器。
 
 传到手机点击安装（需要允许「安装未知来源应用」）。
 
@@ -39,7 +39,9 @@
 1. `:app:testDebugUnitTest`——测试是硬门槛，识别代码退化当天就能发现；
 2. `:app:assembleDebug` 构建 debug 包，并作为工作流产物 `xiangqi-debug-apk` 上传，在 Actions 页面直接下载。
 
-`main` 上版本号变化后，`.github/workflows/publish-release.yml` 会构建 debug 与签名 release 两个 APK，并创建 `v<版本>` 的 GitHub Release；App 的「检查更新」读的就是这个 Release。日常自用仍可直接装 debug 包。
+`main` 上版本号变化后，`.github/workflows/publish-release.yml` 会构建 debug 与签名 release 两个 APK，并创建 `v<版本>` 的 GitHub Release；App 的「检查更新」读的就是这个 Release。同一个版本号已有 Release 时，push 触发的运行会直接跳过，手动触发才会用 `--clobber` 替换资产——要发新版必须同时改 `versionCode` 和 `versionName`。
+
+签名一致性是发布流程的硬门槛：debug 与 release 都用 secrets 里的同一把 keystore 签名，构建后用 `apksigner verify --print-certs` 检查两者的证书 SHA-256 必须等于工作流里的 `EXPECTED_CERT_SHA256`（`564e051c...`），对不上就失败，免得发布一个装不上的包。keystore 只应保存在两处：私密备份和 GitHub Secrets。一旦丢失，后续包就无法覆盖升级，只能换新证书并让用户卸载重装。
 
 版本号在 `app/build.gradle.kts` 的 `versionCode` / `versionName`，改了以后 debug 包名会跟着变。
 
@@ -209,7 +211,7 @@ docker compose -f server/docker-compose.yml up -d
 
 **1.0.35**：新增可选的**服务端引擎**。识别仍留在手机上（约 100 ms），设置里打开「服务端引擎优先」后，只把 FEN（约 60 字节）POST 到自建服务，由桌面 Pikafish 搜索并返回着法、评分和 PV。开关默认关；请求超时、HTTP/JSON 出错或返回的着法不在 `legalMoves()` 内时，都会静默回退本机引擎，所以断网和服务端故障不会让提示消失。新增 `ServerEngine`（`HttpURLConnection` + `org.json`，2.5 s 连接 / 6 s 读取超时）、`EngineRouter`（服务端优先与回退，`Analysis.fromServer` 标记来源）、`CaptureService` 与 `ShotActivity` 的接入点；主界面设置区新增开关和地址输入，Manifest 增加 `INTERNET` 并允许明文 HTTP（地址是运行时填的，无法按域名白名单）。服务端在 `server/`：只用 Python 标准库的 `app.py`（Pikafish UCI、FEN 校验防注入、崩溃重启、SIGTERM 清理），配有 `Dockerfile` / `docker-compose.yml`；构建阶段编译 `Pikafish-2026-09-06`，镜像由 `.github/workflows/server-image.yml` 在推送 `v*` tag 时发布到 `ghcr.io/jiangood/xiangqi-server`（`latest` + `vX.Y.Z` + `sha-*`）。测试新增 `ServerEngineTest`（本地 `ServerSocket` HTTP 桩：解析、非法着法、`noLegalMoves`、HTTP 503）和 `server/test_app.py` 的 11 个用例。校准页的「用引擎试算」仍走本机引擎，保持它验证本机引擎链路的作用。另外，自动记录的 `diag_*.txt` 现在带一行 `timings:`（取帧/读图、识别、校验、引擎、绘制、总计），记录详情页也直接显示这一行，慢在哪一段不用再抓 logcat。
 
-**1.0.36**：新增**检查更新**。主界面「版本」区显示当前版本并提供「检查更新」按钮；启动时也会在后台静默查一次（成功检查后 24 小时内不重复），发现新版本才弹窗，显示版本号与 GitHub Release 说明，点「去下载」打开对应 Release 页自行安装 APK。只请求 `https://api.github.com/repos/jiangood/xiangqi/releases/latest`（直连，不走代理），不上传任何数据；超时、HTTP 错误、JSON 解析失败都静默忽略（只有手动检查才提示原因），不影响识别和引擎。版本比较放在纯 Java 的 `AppVersion`（`v` 前缀、缺省段、后缀、垃圾输入都有测试），网络与 JSON 在 `UpdateChecker`；版本号升到 1.0.36（versionCode 37）。`.github/workflows/publish-release.yml` 会在 push 到 main 时发布 `v<版本>` 的 debug + release APK，所以这个检查有真实目标。
+**1.0.36**：新增**检查更新**。主界面「版本」区显示当前版本并提供「检查更新」按钮；启动时也会在后台静默查一次（成功检查后 24 小时内不重复），发现新版本才弹窗，显示版本号与 GitHub Release 说明，点「去下载」打开对应 Release 页自行安装 APK。只请求 `https://api.github.com/repos/jiangood/xiangqi/releases/latest`（直连，不走代理），不上传任何数据；超时、HTTP 错误、JSON 解析失败都静默忽略（只有手动检查才提示原因），不影响识别和引擎。版本比较放在纯 Java 的 `AppVersion`（`v` 前缀、缺省段、后缀、垃圾输入都有测试），网络与 JSON 在 `UpdateChecker`；版本号升到 1.0.36（versionCode 37）。`.github/workflows/publish-release.yml` 会在 push 到 main 时发布 `v<版本>` 的 debug + release APK，所以这个检查有真实目标。同一版起，debug 与 release 包改用同一把长期 release 证书签名（此前 CI 每次运行都会生成新的 debug keystore，前后两个 debug 包会「签名不一致」装不上），工作流构建后用 `apksigner` 校验两者的证书 SHA-256 与 `EXPECTED_CERT_SHA256` 一致；同版本已发布时 push 直接跳过，手动触发才覆盖资产。
 
 ## 开发者
 
