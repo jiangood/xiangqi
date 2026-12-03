@@ -68,9 +68,10 @@ public final class ServerEngine {
     /**
      * Complete what the user typed into a URL the client can POST to. People enter just
      * {@code 192.168.1.10:8765}, so a missing scheme defaults to HTTP and a missing path becomes
-     * {@code /analyse}; a full URL is left alone. Package-private so the test can pin it.
+     * {@code /analyse}; a full URL is left alone. Public so the settings dialog can show the
+     * address that was actually requested when a test fails.
      */
-    static String resolveEndpoint(String endpoint) {
+    public static String resolveEndpoint(String endpoint) {
         String url = resolveBase(endpoint);
         if (url.isEmpty()) {
             return url;
@@ -222,6 +223,23 @@ public final class ServerEngine {
                 connection.disconnect();
             }
         }
+    }
+
+    /** Depth the settings dialog's connection test asks for: deep enough to prove the engine
+     * really searched, shallow enough to answer in well under a second. */
+    public static final int PROBE_DEPTH = 12;
+
+    /**
+     * Test the configured server from the settings dialog: a real shallow search on the opening
+     * position, so the check covers exactly what an analysis does (URL completion, HTTP, JSON and
+     * the move-legality gate) instead of a ping that could succeed while the engine is unusable.
+     *
+     * @param threads threads to ask the server for; {@code 0} lets the server decide
+     * @throws IllegalStateException with the same wording {@link #analyse} uses, so the dialog
+     *                               shows the error the user would otherwise see after a capture
+     */
+    public static Analysis probe(String endpoint, int threads) {
+        return analyse(endpoint, Position.START_FEN + " w - - 0 1", PROBE_DEPTH, 1, threads);
     }
 
     /**

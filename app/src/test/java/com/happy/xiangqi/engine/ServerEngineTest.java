@@ -233,6 +233,41 @@ public class ServerEngineTest {
         assertTrue(analysis.fromServer);
     }
 
+    /**
+     * The settings dialog's test button runs a real search on the opening position, so it fails
+     * for the same reasons a capture would (bad URL, blocked network, broken engine) and passes
+     * only when the whole path works.
+     */
+    @Test
+    public void probeSearchesTheOpeningPosition() throws Exception {
+        Position pos = new Position();
+        pos.setFen(START);
+        String uci = uci(pos.legalMoves()[0]);
+        String body = "{\"engine\":\"Pikafish probe\",\"depth\":12,\"bestmove\":\"" + uci
+                + "\",\"lines\":[]}";
+        String[] seen = new String[1];
+        server = new StubServer(200, body, seen);
+
+        Analysis analysis = ServerEngine.probe(server.baseEndpoint(), 2);
+
+        server.await();
+        assertTrue(seen[0].contains("\"fen\":\"" + START + "\""));
+        assertTrue(seen[0].contains("\"depth\":" + ServerEngine.PROBE_DEPTH));
+        assertTrue(seen[0].contains("\"threads\":2"));
+        assertEquals(uci, analysis.best.uci);
+    }
+
+    /** A typo must reach the dialog as a message, not as a silent "connected". */
+    @Test
+    public void probeReportsAMalformedAddress() {
+        try {
+            ServerEngine.probe("http://[127.0.0.1]:9/analyse", 0);
+            fail("a bracketed IPv4 address cannot be opened and must be reported");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("服务端引擎不可用"));
+        }
+    }
+
     private String serve(int status, String body) throws IOException {
         server = new StubServer(status, body, null);
         return server.endpoint();

@@ -9,10 +9,7 @@ import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.View;
-import android.widget.EditText;
 import android.widget.SeekBar;
 import android.widget.Toast;
 
@@ -23,13 +20,17 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
 import com.happy.xiangqi.BuildConfig;
+import com.happy.xiangqi.R;
 import com.happy.xiangqi.capture.CaptureService;
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.core.AppVersion;
 import com.happy.xiangqi.core.Settings;
 import com.happy.xiangqi.core.UpdateChecker;
 import com.happy.xiangqi.databinding.ActivityMainBinding;
+import com.happy.xiangqi.databinding.DialogServerBinding;
+import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.PikafishEngine;
+import com.happy.xiangqi.engine.ServerEngine;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,6 +51,10 @@ public class MainActivity extends AppCompatActivity {
     private boolean updateCheckRunning;
     private boolean autoUpdateChecked;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    /** Server connection tests run off the main thread, one at a time. */
+    private final ExecutorService serverTestExecutor = Executors.newSingleThreadExecutor();
+    /** The settings dialog while it is on screen, so tapping the button twice cannot stack two. */
+    private AlertDialog serverDialog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,6 +93,7 @@ public class MainActivity extends AppCompatActivity {
 
         b.buttonPickShot.setOnClickListener(v -> pickShotLauncher.launch("image/*"));
         setupSettings();
+        setupServer();
         setupUpdate();
         b.buttonRecords.setOnClickListener(v ->
                 startActivity(new Intent(this, RecordsActivity.class)));
@@ -117,6 +123,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         updateStartStop();
+        refreshServerSummary();
         maybeAutoStart();
         maybeAutoCheckUpdate();
     }
@@ -124,6 +131,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         updateExecutor.shutdownNow();
+        serverTestExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -222,15 +230,51 @@ public class MainActivity extends AppCompatActivity {
         b.checkAutoStart.setChecked(settings.isAutoStart());
         b.checkAutoStart.setOnCheckedChangeListener(
                 (button, checked) -> settings.setAutoStart(checked));
+    }
 
-        int serverThreads = settings.getServerThreads();
-        b.seekServerThreads.setMax(Settings.MAX_SERVER_THREADS);
-        b.seekServerThreads.setProgress(serverThreads);
-        showServerThreads(serverThreads);
-        b.seekServerThreads.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+    /**
+     * Server engine settings live in their own dialog. The controls only matter to users who run
+     * a server, and keeping them expanded on the main screen pushed 深度/线程 down; the dialog
+     * also carries the connection test, which is the only way to tell a wrong address from a
+     * blocked network without first taking a screenshot.
+     */
+    private void setupServer() {
+        refreshServerSummary();
+        b.buttonServerSettings.setOnClickListener(v -> showServerDialog());
+    }
+
+    /** One line on the main screen saying whether analysis would go remote. */
+    private void refreshServerSummary() {
+        Settings settings = Advisor.getSettings();
+        String text;
+        if (!settings.isServerEnabled()) {
+            text = "未启用，使用本机 Pikafish 引擎";
+        } else if (settings.getServerUrl().isEmpty()) {
+            text = "已启用，但还没填服务端地址";
+        } else {
+            text = "已启用：" + settings.getServerUrl();
+        }
+        b.textServerSummary.setText(text);
+    }
+
+    private void showServerDialog() {
+        if (serverDialog != null && serverDialog.isShowing()) {
+            return;
+        }
+        final Settings settings = Advisor.getSettings();
+        final DialogServerBinding d = DialogServerBinding.inflate(getLayoutInflater());
+
+        d.checkServerEnabled.setChecked(settings.isServerEnabled());
+        d.editServerUrl.setText(settings.getServerUrl());
+
+        int threads = settings.getServerThreads();
+        d.seekServerThreads.setMax(Settings.MAX_SERVER_THREADS);
+        d.seekServerThreads.setProgress(threads);
+        showServerThreads(d, threads);
+        d.seekServerThreads.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                showServerThreads(progress);
+                showServerThreads(d, progress);
             }
 
             @Override
@@ -239,22 +283,95 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
-                settings.setServerThreads(bar.getProgress());
-                showServerThreads(bar.getProgress());
             }
         });
 
-        b.checkServer.setChecked(settings.isServerEnabled());
-        b.editServerUrl.setText(settings.getServerUrl());
-        showServerFields(settings.isServerEnabled());
-        bindServerField(b.editServerUrl, settings);
-        b.checkServer.setOnCheckedChangeListener((button, checked) -> {
-            settings.setServerEnabled(checked);
-            showServerFields(checked);
-            if (checked && settings.getServerUrl().isEmpty()) {
-                toast("请填写服务端地址，否则会一直使用本机引擎");
-            }
+        d.buttonTestServer.setOnClickListener(v -> testServer(d));
+
+        serverDialog = new AlertDialog.Builder(this)
+                .setTitle("服务器设置")
+                .setView(d.getRoot())
+                .setPositiveButton("保存", (dialog, which) -> saveServer(d, settings))
+                .setNegativeButton("取消", null)
+                .create();
+        serverDialog.show();
+    }
+
+    /** Only 保存 writes the fields; 取消 leaves the running configuration untouched. */
+    private void saveServer(DialogServerBinding d, Settings settings) {
+        settings.setServerUrl(d.editServerUrl.getText().toString());
+        settings.setServerEnabled(d.checkServerEnabled.isChecked());
+        settings.setServerThreads(d.seekServerThreads.getProgress());
+        refreshServerSummary();
+        if (settings.isServerEnabled() && settings.getServerUrl().isEmpty()) {
+            toast("还没填服务端地址，会一直使用本机引擎");
+        }
+    }
+
+    /**
+     * Send the address exactly as typed through a real shallow search. The result reports what
+     * the server answered, or the exception message the app would have shown after a capture —
+     * including the completed URL, which makes a stray bracket or space visible.
+     */
+    private void testServer(DialogServerBinding d) {
+        final String typed = d.editServerUrl.getText().toString().trim();
+        if (typed.isEmpty()) {
+            showTestResult(d, false, "请先填写服务端地址");
+            return;
+        }
+        final int threads = d.seekServerThreads.getProgress();
+        final String endpoint = ServerEngine.resolveEndpoint(typed);
+        d.buttonTestServer.setEnabled(false);
+        d.buttonTestServer.setText("测试中…");
+        d.textTestResult.setTextColor(ContextCompat.getColor(this, R.color.server_test_pending));
+        d.textTestResult.setVisibility(View.VISIBLE);
+        d.textTestResult.setText("正在连接 " + endpoint + " …");
+
+        serverTestExecutor.execute(() -> {
+            final ProbeResult probe = runProbe(typed, threads);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                d.buttonTestServer.setEnabled(true);
+                d.buttonTestServer.setText("测试连接");
+                showTestResult(d, probe.ok, probe.text + "\n请求地址 " + endpoint);
+            });
         });
+    }
+
+    /** The blocking half of the test button; kept off the UI thread and free of view access. */
+    private static ProbeResult runProbe(String typed, int threads) {
+        try {
+            Analysis a = ServerEngine.probe(typed, threads);
+            String move = a.best == null
+                    ? "无合法着法"
+                    : a.best.chinese + "（" + a.best.uci + "）";
+            return new ProbeResult(true, "连接正常（往返 " + a.elapsedMs + " ms）\n"
+                    + "引擎 " + a.engineName + "\n"
+                    + "深度 " + a.depth + " · 着法 " + move);
+        } catch (RuntimeException e) {
+            String message = e.getMessage() == null ? e.toString() : e.getMessage();
+            return new ProbeResult(false, "连接失败：" + message);
+        }
+    }
+
+    /** Verdict of one connection test, so the background result can cross to the UI thread. */
+    private static final class ProbeResult {
+        final boolean ok;
+        final String text;
+
+        ProbeResult(boolean ok, String text) {
+            this.ok = ok;
+            this.text = text;
+        }
+    }
+
+    private void showTestResult(DialogServerBinding d, boolean ok, String text) {
+        d.textTestResult.setVisibility(View.VISIBLE);
+        d.textTestResult.setTextColor(ContextCompat.getColor(this,
+                ok ? R.color.server_test_ok : R.color.server_test_fail));
+        d.textTestResult.setText(text);
     }
 
     /** Current version plus the manual check button. */
@@ -352,33 +469,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** The URL and thread controls only matter when the server switch is on. */
-    private void showServerFields(boolean show) {
-        int visibility = show ? View.VISIBLE : View.GONE;
-        b.editServerUrl.setVisibility(visibility);
-        b.textServerHint.setVisibility(visibility);
-        b.textServerThreads.setVisibility(visibility);
-        b.seekServerThreads.setVisibility(visibility);
-    }
-
-    /** Persist on every keystroke: the capture service reads the URL on its next search. */
-    private void bindServerField(EditText field, Settings settings) {
-        field.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                settings.setServerUrl(s.toString());
-            }
-        });
-    }
-
     private void showDepth(int depth) {
         b.textDepth.setText("搜索深度：" + depth + "（"
                 + Settings.MIN_SEARCH_DEPTH + "–" + Settings.MAX_SEARCH_DEPTH
@@ -394,11 +484,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Server threads are independent of the phone: the server may have more cores than we do. */
-    private void showServerThreads(int threads) {
+    private void showServerThreads(DialogServerBinding d, int threads) {
         if (threads <= 0) {
-            b.textServerThreads.setText("服务端线程：自动（由服务器决定）");
+            d.textServerThreads.setText("服务端线程：自动（由服务器决定）");
         } else {
-            b.textServerThreads.setText("服务端线程：" + threads + "（0 = 自动）");
+            d.textServerThreads.setText("服务端线程：" + threads + "（0 = 自动）");
         }
     }
 

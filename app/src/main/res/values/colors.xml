@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#96281F</color>
+
+    <!-- Verdict of the server dialog's connection test; mid-tones so they read on both the light
+         and the dark Material dialog surface. -->
+    <color name="server_test_ok">#43A047</color>
+    <color name="server_test_fail">#E53935</color>
+    <color name="server_test_pending">#9E9E9E</color>
 </resources>
