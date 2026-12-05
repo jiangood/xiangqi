@@ -1,6 +1,0 @@
-services:
-  xiangqi-server:
-    image: ghcr.io/jiangood/xiangqi-server:latest
-    ports:
-      - "8765:8765"
-    restart: unless-stopped

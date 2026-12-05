@@ -12,8 +12,6 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <!-- The optional server engine URL is typed at runtime (usually a LAN address), so cleartext
-         HTTP cannot be whitelisted per domain. Prefer HTTPS or a trusted LAN. -->
     <application
         android:name=".AdvisorApp"
         android:allowBackup="true"
@@ -22,7 +20,6 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.XiangqiAdvisor"
-        android:usesCleartextTraffic="true"
         tools:targetApi="35">
 
         <activity

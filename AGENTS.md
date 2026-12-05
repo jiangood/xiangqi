@@ -43,11 +43,6 @@ Run from the repo root with the Gradle wrapper.
   from every `test*` classpath so the desktop bindings register their own native library.
 - `tools/` — standalone Python analysis/reference scripts (`extract_templates.py`, `ref_engine.py`,
   `fit_grid.py`, ...). Not part of the Gradle build.
-- `server/` — optional self-hosted server engine. `app.py` (stdlib only) wraps a desktop
-  Pikafish in UCI and accepts `POST /analyse {"fen","depth","multipv"}`; the app sends only the FEN
-  (never a screenshot) and falls back to the bundled engine on any failure. `Dockerfile` /
-  `docker-compose.yml` build Pikafish from source and run it as a non-root container; see
-  `server/README.md`. Not part of the Gradle build or CI.
 - `app/src/main/assets/` — 32 piece templates + `templates.json` and the ~50 MB
   `engine/pikafish.nnue` network used by Pikafish.
 
@@ -117,13 +112,8 @@ Run from the repo root with the Gradle wrapper.
   pass. `UciTest` pins this, and `EngineRecommendationTest` runs a real desktop Pikafish when one is
   installed (it skips otherwise, since CI ships no host engine).
 - `lint` is intentionally disabled; don't re-enable it to "fix" the build.
-- The optional server engine must stay best-effort: `EngineRouter.tryServer` returns `null` on every
-  failure instead of throwing, and `ServerEngine` puts every server move through the same
-  `Uci.toMove`/`legalMoves()` gate as the local engine. The Android asset `pikafish.nnue` is a
-  matched pair with the engine release; `server/Dockerfile` pins `Pikafish-2026-09-06`, so
-  replacing the network means updating that tag too. `.github/workflows/server-image.yml`
-  publishes `ghcr.io/jiangood/xiangqi-server` (`latest` + `vX.Y.Z` + `sha-*`, linux/amd64)
-  when a `v*` tag is pushed.
+- The Android asset `pikafish.nnue` and `libpikafish.so` are a matched pair from one Pikafish
+  release; replacing the network means replacing the engine too.
 
 ## CI
 

@@ -30,7 +30,6 @@ import androidx.core.app.NotificationCompat;
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.core.Diagnostics;
 import com.happy.xiangqi.engine.Analysis;
-import com.happy.xiangqi.engine.EngineRouter;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
 import com.happy.xiangqi.ui.MainActivity;
@@ -165,16 +164,12 @@ public class CaptureService extends Service {
                 "xiangqi", w, h, getResources().getDisplayMetrics().densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
 
-        if (!Advisor.getSettings().isServerUsable()) {
-            // Remote-only mode: do not spend a second and a child process on an engine the user
-            // has opted out of. It is started on demand if the server switch is turned off later.
-            try {
-                engine = startEngine();
-            } catch (Throwable t) {
-                Log.e(TAG, "engine failed to start", t);
-                if (overlay != null) {
-                    overlay.showMessage("引擎启动失败：" + t.getMessage());
-                }
+        try {
+            engine = startEngine();
+        } catch (Throwable t) {
+            Log.e(TAG, "engine failed to start", t);
+            if (overlay != null) {
+                overlay.showMessage("引擎启动失败：" + t.getMessage());
             }
         }
         // Decoding the 32 templates is ~35-80 ms. Doing it now, while the user is still
@@ -253,23 +248,6 @@ public class CaptureService extends Service {
      */
     private Analysis analyseWithRestart(PikafishEngine eng, String fen) {
         int depth = Advisor.getSettings().getSearchDepth();
-        // Server first when the user opted in. A null here means "not selected", not "no move".
-        // Once selected, a failure is reported instead of being answered by the local engine:
-        // that would hide a broken server and silently ignore the depth the user asked for.
-        Analysis server;
-        try {
-            server = EngineRouter.tryServer(fen, depth, MULTI_PV);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "server engine unavailable; not falling back to local", e);
-            if (overlay != null) {
-                overlay.showMessage(e.getMessage() != null
-                        ? e.getMessage() : "服务端分析失败");
-            }
-            return null;
-        }
-        if (server != null) {
-            return server;
-        }
         PikafishEngine local = eng;
         if (local == null) {
             try {
@@ -397,10 +375,7 @@ public class CaptureService extends Service {
         String fen = reading.toFen();
         PikafishEngine eng = engine;
         if (overlay != null) {
-            // The server is tried first whenever it is switched on, so the wait itself can say
-            // where the answer is coming from. A failure is reported; it does not fall back.
-            overlay.showBubble(Advisor.getSettings().isServerUsable()
-                    ? "远程思考中…" : "本地思考中…");
+            overlay.showBubble("本地思考中…");
         }
         Analysis analysis = analyseWithRestart(eng, fen);
         timings.mark("引擎");
@@ -410,10 +385,9 @@ public class CaptureService extends Service {
         }
         // Deliver first, archive afterwards: every completed recommendation is still recorded,
         // but the PNG write no longer sits between the search finishing and the caption.
-        List<String> transcript = analysis.fromServer
-                ? Collections.<String>emptyList()
-                : (engine != null ? new ArrayList<>(engine.lastExchange())
-                        : Collections.<String>emptyList());
+        List<String> transcript = engine != null
+                ? new ArrayList<>(engine.lastExchange())
+                : Collections.<String>emptyList();
         Advisor.publishAnalysis(analysis);
         MoveAdvice best = analysis.best;
         if (best == null) {

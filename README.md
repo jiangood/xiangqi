@@ -56,7 +56,7 @@
 
 主界面点「启动」→ 允许录屏和悬浮窗权限 → 对局中点悬浮提示框取建议（启动后「启动」会变成「停止」，再点一下即可停止捕获）。提示框里给出推荐走法与一手备选（各带评分），需要时可在设置里打开识别到的 FEN；结果停留 10 秒后自动回到「点击识别」，识别失败也显示失败原因并在 10 秒后复位。走法只在点提示框时计算，不再自动轮询。每次点它都会自动存一条记录（识别到的盘面 + 那一帧截图），事后在主界面「记录」里回看。适合连续对弈时用。
 
-主界面「设置」可以调搜索深度（10–30，默认 16）和引擎线程数（0 = 自动，按核心数取）。深度越高越强、耗时越长；线程数的改动会在悬浮窗运行时重启引擎生效。还有「悬浮窗显示 FEN」（默认**关**，需要时再勾上）和「打开即启动」（默认开，打开 App 自动进入录屏授权并启动悬浮窗）。远程引擎的设置收在「服务器设置」弹窗里：「服务端引擎优先」默认**关**；打开并填好地址后，分析会把 FEN 发给自建服务，服务端失败会直接报错、**不会**回退本机（想用本机就关掉开关，见下面「服务端引擎」）。弹窗里的「测试连接」会在开局局面上真跑一次搜索：成功时给出引擎版本、深度、着法和往返耗时，失败时原样显示异常信息和实际请求的地址（地址里混进方括号、全角冒号或空格时一眼就能看出来），不用先截一张图才知道通不通。同一个弹窗里还有「服务端线程」（0 = 自动，由服务器决定；最大 64），该值随 `/analyse` 和 `/warmup` 一起发给服务端，用来限定它实际用多少线程。
+主界面「设置」可以调搜索深度（10–30，默认 16）和引擎线程数（0 = 自动，按核心数取）。深度越高越强、耗时越长；线程数的改动会在悬浮窗运行时重启引擎生效。还有「悬浮窗显示 FEN」（默认**关**，需要时再勾上）和「打开即启动」（默认开，打开 App 自动进入录屏授权并启动悬浮窗）。分析始终使用随包的本机 Pikafish 引擎，不联网。
 
 ## 首次使用：先校准
 
@@ -123,28 +123,9 @@
 
 认子窗口会**跟着棋盘步长缩放**：模板是固定 96px 的裁片，所以 720~1440 宽的屏幕都用同一套模板按屏幕比例裁切，`verify` 的 `readsTheSamePositionAtTheScalesScreensUse` 覆盖了这一点。
 
-## 服务端引擎（可选）
-
-手机上的识别已经够快（约 100 ms），所以服务端只做**引擎搜索**，不传截图：手机识别出 FEN 后把约 60 字节的 FEN 发到自建服务，服务端用桌面 Pikafish 搜完返回着法、评分和 PV。开关在「设置 → 服务器设置」弹窗里，默认关；打开并填好地址后，如果请求超时、出错或返回的着法不在 `legalMoves()` 里，App 会**直接报错并停止这次分析，不回退本机引擎**——远程的深度和强度刚好是用户选择它的理由，一次失败悄悄换成本机结果会让人误以为深度生效了。悬浮窗等待时显示「远程思考中…」，结果在推荐前标上「【远程】」；关掉开关走本机则显示「本地思考中…」，不带标记。记录详情里同样写明来源，远程时附带 HTTP 往返耗时（`来源  远程（往返 123 ms）`）。
-
-服务端在 `server/`：一个只用 Python 标准库的 `app.py`，自带 `/health`、`/warmup` 和 `/analyse`，默认只监听 `127.0.0.1`。它需要一个 Linux 版 Pikafish 和配套的 `pikafish.nnue`（网络可以直接用 `app/src/main/assets/engine/pikafish.nnue`），编译和部署步骤、接口字段、安全注意事项见 `server/README.md`。App 进程启动时会在后台 `POST /warmup` 先把服务端引擎叫醒（只在开关打开且地址非空时），避免第一次「支招」再等 NNUE 冷加载；预热失败只写日志，不影响后续分析。
-
-最省事的部署方式是容器：镜像 `ghcr.io/jiangood/xiangqi-server`（amd64）由 CI 构建并发布，里面已经把 Pikafish 编译好。
-
-```bash
-docker compose -f server/docker-compose.yml pull
-docker compose -f server/docker-compose.yml up -d
-```
-
-手机端地址填 `http://<服务器 IP>:8765`（只填到端口即可，`/analyse` 会自动补上）。
-
-设计上只有一处代价：服务端只省算力，不省识别；手机上 95 ms 的识别远比上传一帧截图（1–3 MB）便宜，所以识别留在设备上。服务端是明确的「要么远程、要么本机」：选了远程就只认远程，失败直接报错，不回退；默认不选，本机引擎照旧是开箱即用的那条路。
-
 ## 已知限制
 
 - 只支持**arm64-v8a** 真机；APK 里没有 x86_64 库，所以用不了 x86_64 模拟器
-- 服务端引擎需要自己部署（`server/`），且手机能访问服务器；没有网络时请关闭「服务端引擎优先」，否则分析会直接报错而不是改用本机
-- 服务端地址是运行时填写的，所以 App 允许明文 HTTP（`usesCleartextTraffic`）。服务端没有鉴权，只建议在可信局域网使用；跨公网请用 HTTPS 反向代理并加访问控制
 - 引擎 Pikafish 本体为 GPLv3；分发 APK 需遵守 GPL
 - APK 约 80MB，其中 50MB 是官方 NNUE 神经网络
 - 引擎是以**子进程**方式执行 `nativeLibraryDir/libpikafish.so` 的，所以打包必须用 `useLegacyPackaging = true`（`app/build.gradle.kts` 的 `packaging.jniLibs`）。用 AGP 默认打包时库留在 APK 里、`extractNativeLibs=false`，`nativeLibraryDir` 是空的，分析时会报「引擎文件缺失」。改完这个设置后，APK 里的 `.so` 会在安装时解压到该目录，引擎才能被拉起来
@@ -221,16 +202,18 @@ docker compose -f server/docker-compose.yml up -d
 
 **1.0.40**：服务端引擎的设置从主界面收进「服务器设置」弹窗。主界面原来那行「服务端引擎优先」开关、地址输入框和服务端线程滑块，现在只留一个「服务器设置」按钮和一行状态（未启用 / 已启用 + 地址）；弹窗里统一设置，点「保存」才生效，「取消」不动现有配置。弹窗新增「测试连接」：用开局局面真跑一次深度 12 的搜索（`ServerEngine.probe`），走的是和正式分析完全相同的链路（地址补全、HTTP、JSON、着法合法性），成功时显示引擎版本、深度、着法、往返耗时，失败时原样显示异常信息并列出**实际请求的地址**——地址里混进方括号、全角冒号或空格时能直接看出来，不必先截一张图才知道服务端通不通。`ServerEngine.resolveEndpoint` 改为 public 供弹窗显示请求地址；`ServerEngineTest` 新增两个用例（探测发出的 FEN/深度/线程数，以及非法地址必须报错而不是静默通过）。版本号升到 1.0.40（versionCode 41）。
 
+**1.0.41**：移除服务端引擎。删除 `ServerEngine` / `EngineRouter`、主界面「服务器设置」弹窗（开关、地址、线程、测试连接）、`Analysis.fromServer` / `serverRoundTripMs` 与记录里的远程来源，以及 `server/` 目录、`server-image.yml` 镜像发布工作流和 `ServerEngineTest`；分析重新固定走随包的本机 Pikafish 引擎。Manifest 去掉仅为远程地址保留的 `usesCleartextTraffic`（`INTERNET` 仍保留给「检查更新」）。版本号升到 1.0.41（versionCode 42）。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest   # 95 个 JVM 单元测试（含真实识别验证；桌面 Pikafish 用例缺引擎时 skip）
+.\gradlew.bat :app:testDebugUnitTest   # JVM 单元测试（含真实识别验证；桌面 Pikafish 用例缺引擎时 skip）
 .\gradlew.bat :app:assembleDebug
 ```
 
-`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜；`val/` 里每张红方在上的截图都经生产入口 `Recognition.readForPlayer` 翻正、以黑方为行棋方且走法可走）、照面将军判定、识别结果校验（缺将/超子/朝向反了）、引擎 UCI 输出的合法性闸门（`Uci.toMove` 要求落在 `legalMoves()` 内，拒绝斜走的车/零步/空起点，见 `UciTest`），以及在桌面 JVM 上跑 `BoardRecogniser` 本体；服务端响应解析、非法着法回退由 `ServerEngineTest` 用本地 HTTP 桩覆盖；本机装有桌面 Pikafish 时另跑 `EngineRecommendationTest`。
+`:app` 单元测试覆盖：开局 44 种合法走法与官方 perft 表逐条比对、黑方走法 180° 镜像对称校验、中文记谱、FEN 往返、随机对局模糊测试、识别层格子→FEN 映射与翻转、自动判向（镜像局面自动翻正、翻向不移动棋子、拿不准时不猜；`val/` 里每张红方在上的截图都经生产入口 `Recognition.readForPlayer` 翻正、以黑方为行棋方且走法可走）、照面将军判定、识别结果校验（缺将/超子/朝向反了）、引擎 UCI 输出的合法性闸门（`Uci.toMove` 要求落在 `legalMoves()` 内，拒绝斜走的车/零步/空起点，见 `UciTest`），以及在桌面 JVM 上跑 `BoardRecogniser` 本体；本机装有桌面 Pikafish 时另跑 `EngineRecommendationTest`。
 
 识别验证用桌面 OpenCV（`org.openpnp:opencv`）跑真实模板与 `val/` 里的真实截图。`app/build.gradle.kts` 在 `test*` 配置上排除了 Android 的 `org.opencv:opencv` AAR——两套 `org.opencv.*` 会抢同一个原生库的注册，必须只留桌面绑定。测试间的公共部分（模板加载、图片解码、合法性规则、ASCII 盘面）都收在 `verify/Fixtures.java`，判定规则只有一份。
 

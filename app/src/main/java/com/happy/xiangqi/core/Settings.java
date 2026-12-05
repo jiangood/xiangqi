@@ -13,9 +13,8 @@ public class Settings {
     /** Bounds offered by the UI; {@link #getSearchDepth()} also clamps to them. */
     public static final int MIN_SEARCH_DEPTH = 10;
     /**
-     * 30 is only reachable on a strong server: on a phone depth 20 already takes seconds, and
-     * each extra ply can double or triple that. The default stays 16 so local-only users do not
-     * get a depth that never returns.
+     * On a phone depth 20 already takes seconds, and each extra ply can double or triple that.
+     * The default stays 16 so users do not accidentally pick a depth that never returns.
      */
     public static final int MAX_SEARCH_DEPTH = 30;
 
@@ -74,18 +73,6 @@ public class Settings {
         sp.edit().putInt("threads", v).apply();
     }
 
-    /** Upper bound for the server thread setting. Local threads still clamp to the phone cores. */
-    public static final int MAX_SERVER_THREADS = 64;
-
-    /** Server threads; 0 means "let the server pick from its own cores". */
-    public int getServerThreads() {
-        return Math.max(0, Math.min(sp.getInt("server_threads", 0), MAX_SERVER_THREADS));
-    }
-
-    public void setServerThreads(int v) {
-        sp.edit().putInt("server_threads", Math.max(0, Math.min(v, MAX_SERVER_THREADS))).apply();
-    }
-
     /** Whether the floating caption appends the recognised FEN. Default off. */
     public boolean isShowFen() {
         // Renamed from "show_fen" when the default changed from on to off, so an install that
@@ -104,33 +91,6 @@ public class Settings {
 
     public void setAutoStart(boolean v) {
         sp.edit().putBoolean("auto_start", v).apply();
-    }
-
-    /**
-     * Whether searches should try the self-hosted server engine first. Default off: the app is
-     * offline by design, and the server path is only an opt-in for a stronger machine. Every
-     * call site still falls back to the bundled engine when the request fails.
-     */
-    public boolean isServerEnabled() {
-        return sp.getBoolean("server_enabled", false);
-    }
-
-    public void setServerEnabled(boolean v) {
-        sp.edit().putBoolean("server_enabled", v).apply();
-    }
-
-    /** Full URL of the server endpoint, e.g. {@code http://192.168.1.10:8765/analyse}. */
-    public String getServerUrl() {
-        return sp.getString("server_url", "").trim();
-    }
-
-    public void setServerUrl(String v) {
-        sp.edit().putString("server_url", v == null ? "" : v.trim()).apply();
-    }
-
-    /** True when the server engine is both switched on and has somewhere to send the FEN. */
-    public boolean isServerUsable() {
-        return isServerEnabled() && !getServerUrl().isEmpty();
     }
 
     /**

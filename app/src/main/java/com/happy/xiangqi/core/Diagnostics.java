@@ -123,11 +123,6 @@ public final class Diagnostics {
             }
             if (analysis != null) {
                 body.append("engine: ").append(analysis.engineName).append('\n');
-                body.append("engineSource: ").append(analysis.fromServer ? "远程" : "本地").append('\n');
-                if (analysis.fromServer) {
-                    body.append("serverRoundTripMs: ")
-                            .append(analysis.serverRoundTripMs).append('\n');
-                }
                 body.append("depth: ").append(analysis.depth).append('\n');
                 body.append("nodes: ").append(analysis.nodes).append('\n');
                 body.append("elapsedMs: ").append(analysis.elapsedMs).append('\n');
@@ -176,16 +171,11 @@ public final class Diagnostics {
         public final String fen;
         /** Per-stage durations from the report, or null for a record written without timings. */
         public final String timings;
-        /** Which engine answered: {@code 远程} or {@code 本地}, or null for old records. */
-        public final String source;
-        /** Server round trip in milliseconds, or 0 when this came from the local engine. */
-        public final long serverRoundTripMs;
         /** The whole report, for the detail view. */
         public final String body;
 
         Record(File text, File image, String time, String where,
-               String move, String fen, String timings, String source,
-               long serverRoundTripMs, String body) {
+               String move, String fen, String timings, String body) {
             this.text = text;
             this.image = image;
             this.time = time;
@@ -193,8 +183,6 @@ public final class Diagnostics {
             this.move = move;
             this.fen = fen;
             this.timings = timings;
-            this.source = source;
-            this.serverRoundTripMs = serverRoundTripMs;
             this.body = body;
         }
     }
@@ -270,8 +258,6 @@ public final class Diagnostics {
         String where = field(body, "where:");
         String fen = field(body, "fen:");
         String timings = field(body, "timings:");
-        String source = field(body, "engineSource:");
-        long roundTripMs = parseLong(field(body, "serverRoundTripMs:"));
         String move;
         String best = field(body, "best:");
         if (best == null) {
@@ -285,19 +271,7 @@ public final class Diagnostics {
         }
         String base = text.getName().substring(0, text.getName().length() - 4);
         File image = new File(folder, base + ".png");
-        return new Record(text, image, time, where, move, fen, timings, source,
-                roundTripMs, body);
-    }
-
-    private static long parseLong(String s) {
-        if (s == null) {
-            return 0L;
-        }
-        try {
-            return Long.parseLong(s);
-        } catch (NumberFormatException e) {
-            return 0L;
-        }
+        return new Record(text, image, time, where, move, fen, timings, body);
     }
 
     /** The value of a {@code key: value} line, or null. */

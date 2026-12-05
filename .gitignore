@@ -52,8 +52,3 @@ __pycache__/
 
 # Local Android release signing key (provided to CI via GitHub Secrets).
 /release.jks
-
-# Server engine: manually-built desktop binaries for running `python3 server/app.py` on the host.
-# The container image builds its own.
-/server/pikafish
-/server/pikafish.nnue

@@ -25,7 +25,6 @@ import com.happy.xiangqi.capture.BmpMat;
 import com.happy.xiangqi.core.Advisor;
 import com.happy.xiangqi.core.Diagnostics;
 import com.happy.xiangqi.engine.Analysis;
-import com.happy.xiangqi.engine.EngineRouter;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
 import com.happy.xiangqi.vision.AndroidTemplateSource;
@@ -42,7 +41,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -265,27 +263,12 @@ public class ShotActivity extends AppCompatActivity {
                 }
 
                 // The engine was started in onCreate; this only waits if it is still coming up.
-                // The server is opt-in: null means it is not selected, while a failure of a
-                // selected server stops the analysis instead of quietly using the local engine.
                 int depth = Advisor.getSettings().getSearchDepth();
                 String fen = read.toFen();
-                Analysis result;
-                List<String> transcript = Collections.emptyList();
-                try {
-                    result = EngineRouter.tryServer(fen, depth, 1);
-                } catch (RuntimeException e) {
-                    timings.mark("引擎");
-                    show(read, null, null,
-                            e.getMessage() != null ? e.getMessage() : "服务端分析失败",
-                            System.currentTimeMillis() - t0);
-                    return;
-                }
-                if (result == null) {
-                    ensureEngineStarted();
-                    PikafishEngine eng = engine;
-                    result = eng.analyseDepth(fen, depth, 1);
-                    transcript = new ArrayList<>(eng.lastExchange());
-                }
+                ensureEngineStarted();
+                PikafishEngine eng = engine;
+                Analysis result = eng.analyseDepth(fen, depth, 1);
+                List<String> transcript = new ArrayList<>(eng.lastExchange());
                 timings.mark("引擎");
                 analysis = result;
                 Advisor.publishReading(read);
@@ -346,10 +329,6 @@ public class ShotActivity extends AppCompatActivity {
     }
 
     private void startEngineQuietly() {
-        if (Advisor.getSettings().isServerUsable()) {
-            // Remote-only mode; ensureEngineStarted() still runs if the user turns the server off.
-            return;
-        }
         try {
             ensureEngineStarted();
         } catch (Throwable t) {
@@ -383,8 +362,7 @@ public class ShotActivity extends AppCompatActivity {
         if (problems != null) {
             adviceText = "识别可能有问题，已停止分析：\n" + problems;
         } else if (error != null) {
-            adviceText = "分析已停止：\n" + error
-                    + "\n想改用本机引擎，请在设置里关闭「服务端引擎优先」。";
+            adviceText = "分析已停止：\n" + error;
         } else if (analysis == null || best == null) {
             adviceText = "引擎没有给出走法";
         } else {

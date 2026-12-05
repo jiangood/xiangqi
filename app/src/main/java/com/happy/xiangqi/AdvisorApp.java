@@ -4,7 +4,6 @@ import android.app.Application;
 import android.util.Log;
 
 import com.happy.xiangqi.core.Advisor;
-import com.happy.xiangqi.engine.EngineRouter;
 
 import org.opencv.android.OpenCVLoader;
 
@@ -45,9 +44,5 @@ public class AdvisorApp extends Application {
         }
 
         Advisor.init(this);
-        // Best-effort: wake the optional server engine so the first 支招 does not wait for the
-        // NNUE to load. Does nothing when the server switch is off, and logs (never throws)
-        // when the server is unreachable.
-        EngineRouter.warmUpInBackground();
     }
 }

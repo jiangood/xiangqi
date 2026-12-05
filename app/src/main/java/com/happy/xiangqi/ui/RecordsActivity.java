@@ -154,7 +154,6 @@ public class RecordsActivity extends AppCompatActivity {
         TextView title = new TextView(this);
         title.setText(entryLabel(r.where) + "  " + orUnknown(r.time)
                 + (r.timings == null ? "" : "\n耗时  " + r.timings.replace(" | ", "  ·  "))
-                + sourceLine(r)
                 + (r.fen == null ? "" : "\n" + r.fen));
         title.setTextColor(0xFFFFFFFF);
         title.setTextSize(14f);
@@ -243,18 +242,6 @@ public class RecordsActivity extends AppCompatActivity {
             return "截图分析";
         }
         return where == null ? "记录" : where;
-    }
-
-    /** Which engine answered, plus the server round trip when there was one; "" for old records. */
-    private static String sourceLine(Diagnostics.Record r) {
-        if (r.source == null || r.source.isEmpty()) {
-            return "";
-        }
-        String line = "\n来源  " + r.source;
-        if (r.serverRoundTripMs > 0) {
-            line += "（往返 " + r.serverRoundTripMs + " ms）";
-        }
-        return line;
     }
 
     private static String orUnknown(String s) {
