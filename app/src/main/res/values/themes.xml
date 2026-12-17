@@ -2,7 +2,12 @@
 <resources>
     <style name="Theme.XiangqiAdvisor" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#B3261E</item>
-        <item name="android:statusBarColor">#1B1B1B</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">#1E1E1E</item>
+        <item name="colorOnSurface">#F5F5F5</item>
+        <item name="android:windowBackground">#121212</item>
+        <item name="android:statusBarColor">#121212</item>
+        <item name="android:navigationBarColor">#121212</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

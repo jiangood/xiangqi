@@ -4,11 +4,13 @@ import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.SeekBar;
 import android.widget.Toast;
 
@@ -28,6 +30,7 @@ import com.happy.xiangqi.core.UpdateChecker;
 import com.happy.xiangqi.databinding.ActivityMainBinding;
 import com.happy.xiangqi.engine.PikafishEngine;
 
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -35,6 +38,12 @@ public class MainActivity extends AppCompatActivity {
 
     /** Startup check runs at most this often; the button always checks. */
     private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000;
+    /** Known package names of JJ Xiangqi (official, Xiaomi store, Application Treasure). */
+    private static final String[] JJ_PACKAGES = {
+            "cn.jj.chess",
+            "cn.jj.chess.mi",
+            "com.tencent.tmgp.cn.jj.chess2"
+    };
 
     private ActivityMainBinding b;
     private ActivityResultLauncher<Intent> projectionLauncher;
@@ -86,6 +95,9 @@ public class MainActivity extends AppCompatActivity {
         b.buttonPickShot.setOnClickListener(v -> pickShotLauncher.launch("image/*"));
         setupSettings();
         setupUpdate();
+        b.buttonToggleSettings.setOnClickListener(v -> toggleSettings());
+        b.buttonHelp.setOnClickListener(v -> showHelp());
+        b.buttonLaunchJj.setOnClickListener(v -> launchJjXiangqi());
         b.buttonRecords.setOnClickListener(v ->
                 startActivity(new Intent(this, RecordsActivity.class)));
         b.buttonStartStop.setOnClickListener(v -> {
@@ -145,6 +157,67 @@ public class MainActivity extends AppCompatActivity {
         }
         autoStartRequested = true;
         requestProjection();
+    }
+
+    /** Open JJ Xiangqi with one tap; if it is not installed, say so instead of failing silently. */
+    private void launchJjXiangqi() {
+        Intent launch = resolveJjLaunchIntent();
+        if (launch == null) {
+            toast("未安装 JJ 象棋");
+            return;
+        }
+        try {
+            startActivity(launch);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            toast("无法启动 JJ 象棋");
+        }
+    }
+
+    private Intent resolveJjLaunchIntent() {
+        PackageManager pm = getPackageManager();
+        for (String pkg : JJ_PACKAGES) {
+            Intent intent = pm.getLaunchIntentForPackage(pkg);
+            if (intent != null) {
+                return intent;
+            }
+        }
+        // Store builds sometimes change the package suffix; fall back to the visible label.
+        Intent launcher = new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> activities = pm.queryIntentActivities(launcher, 0);
+        for (ResolveInfo info : activities) {
+            CharSequence label = info.loadLabel(pm);
+            if (label == null) {
+                continue;
+            }
+            String text = label.toString().replace(" ", "").toUpperCase();
+            if (text.contains("JJ") && text.contains("象棋")) {
+                Intent intent = new Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setClassName(info.activityInfo.packageName, info.activityInfo.name);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return intent;
+            }
+        }
+        return null;
+    }
+
+    /** Advanced settings stay collapsed until asked for; defaults are enough to just start. */
+    private void toggleSettings() {
+        boolean show = b.settingsPanel.getVisibility() != View.VISIBLE;
+        b.settingsPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+        b.buttonToggleSettings.setText(show ? "设置 ⌄" : "设置 ›");
+    }
+
+    private void showHelp() {
+        new AlertDialog.Builder(this)
+                .setTitle("使用说明")
+                .setMessage("1. 点「启动」，按提示授予录屏和悬浮窗权限\n"
+                        + "2. 点「打开 JJ 象棋」，或切回任意象棋游戏\n"
+                        + "3. 点悬浮提示框，识别棋盘并显示推荐走法\n\n"
+                        + "也可以点「选图分析」，从相册选一张棋盘截图复盘。")
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     /** One button toggles the capture service: 启动 when stopped, 停止 while running. */
@@ -223,7 +296,7 @@ public class MainActivity extends AppCompatActivity {
 
     /** Current version plus the manual check button. */
     private void setupUpdate() {
-        b.textVersion.setText("当前版本 " + BuildConfig.VERSION_NAME);
+        b.textVersion.setText("v" + BuildConfig.VERSION_NAME);
         b.buttonCheckUpdate.setOnClickListener(v -> checkForUpdates(true));
     }
 
@@ -331,18 +404,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String statusText() {
-        StringBuilder s = new StringBuilder();
-        s.append("棋盘朝向：自动判断\n");
-        s.append("模板来源：内置（开局.jpg 提取，32 张）\n");
-        if (Advisor.getSettings().getCustomGeometry() != null) {
-            s.append("校准：已自定义棋盘位置\n");
-        } else {
-            s.append("校准：使用默认布局比例\n");
+        if (CaptureService.isRunning()) {
+            return "运行中 · 点悬浮提示框获取走法";
         }
-        s.append("捕获：").append(CaptureService.isRunning() ? "运行中" : "未启动").append('\n');
-        s.append("悬浮窗权限：")
-                .append(hasOverlayPermission() ? "已开启" : "未开启（点「启动」会引导开启）");
-        return s.toString();
+        if (!hasOverlayPermission()) {
+            return "未启动 · 点「启动」并开启悬浮窗权限";
+        }
+        return "未启动 · 点「启动」并授权录屏";
     }
 
     private void requestProjection() {

@@ -12,6 +12,16 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <queries>
+        <package android:name="cn.jj.chess" />
+        <package android:name="cn.jj.chess.mi" />
+        <package android:name="com.tencent.tmgp.cn.jj.chess2" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".AdvisorApp"
         android:allowBackup="true"
