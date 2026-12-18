@@ -830,13 +830,14 @@ public class BoardRecogniser {
         // lattice could not absorb, puts the winner a few pixels from the refitted point;
         // probing only +/-2 px then samples a rival's slope and settles on the wrong piece
         // even though the right one dominates a pixel or two away. When the narrow search
-        // lands in the slack band -- accepted only because SCORE_SLACK covers it -- re-probe
-        // the wide grid and keep the better alignment. This is restricted to the slack band,
-        // so an empty square (which tops out well below it) can never be promoted to a
-        // piece; widening can change which glyph and offset win, never whether there is one.
+        // lands in the slack band -- or still has a decisive margin despite a low raw score,
+        // which is what an off-grid glyph looks like -- re-probe the wide grid and keep the
+        // better alignment. A bare square has neither the score nor a settled glyph, so it
+        // is not promoted to a piece.
         if (widenUncertain
                 && hit.code != null
-                && hit.score >= presenceThreshold - SCORE_SLACK
+                && (hit.score >= presenceThreshold - SCORE_SLACK
+                    || hit.margin >= marginThreshold)
                 && hit.score < WIDE_REPROBE_SCORE) {
             OffsetHit wide = searchOffsets(src, x0, y0, winW, winH, offsetScaleX,
                     offsetScaleY, COARSE_OFFSETS, set, allowShi, file, rank, sc);
