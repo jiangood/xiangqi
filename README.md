@@ -210,6 +210,8 @@
 
 **1.0.44**：移除记录功能。删除主界面「记录」按钮、`RecordsActivity` 及其 Manifest 注册，去掉悬浮窗与选图分析页的自动落盘、`Diagnostics` 记录存储与耗时统计，并清理引擎的 `lastExchange()` 原始输出缓存；「选图分析」按钮改为独占一行。悬浮窗抓帧的 Bitmap 在识别后立即回收。README 同步移除自动记录与查看说明。版本号升到 1.0.44（versionCode 45）。
 
+**1.0.45**：修复红黑同形字（红炮/黑砲等）在灰度匹配下 margin 过低导致整盘报「1 个棋子置信度偏低」。精修识别后只对低 margin 的已占格用彩色模板重新匹配，只有彩色结果本身分数与 margin 都达标才替换；正常棋盘不会额外付出彩色开销。新增回归截图 `val/low_confidence_cannon.jpg`（含 1080 宽缩放复现测试 `ColorDisambiguationTest`）以及 `val/missing_general_2.jpg`。同时「检查更新」改为应用内直接升级：发现新版本后点「立即更新」在弹窗内下载签名 APK，校验包名、版本号和版本码高于当前版本后经 FileProvider 交给系统安装；首次需要允许「安装未知应用」，授权返回后自动继续安装。Manifest 新增 `REQUEST_INSTALL_PACKAGES` 与 FileProvider。版本号升到 1.0.45（versionCode 46）。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。

@@ -10,8 +10,12 @@ import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.format.Formatter;
 import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.SeekBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -30,7 +34,9 @@ import com.happy.xiangqi.core.UpdateChecker;
 import com.happy.xiangqi.databinding.ActivityMainBinding;
 import com.happy.xiangqi.engine.PikafishEngine;
 
+import java.io.File;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -55,6 +61,11 @@ public class MainActivity extends AppCompatActivity {
     /** One background check at a time; the button is disabled while it runs. */
     private boolean updateCheckRunning;
     private boolean autoUpdateChecked;
+    private boolean updateDownloading;
+    private UpdateChecker.Download activeUpdateDownload;
+    private AlertDialog updateDownloadDialog;
+    /** Downloaded APK waiting for the user to enable "install unknown apps". */
+    private File pendingInstallApk;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
 
     @Override
@@ -124,12 +135,22 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         updateStartStop();
+        maybeInstallPendingUpdate();
         maybeAutoStart();
         maybeAutoCheckUpdate();
     }
 
     @Override
     protected void onDestroy() {
+        if (activeUpdateDownload != null) {
+            activeUpdateDownload.cancel();
+            activeUpdateDownload = null;
+        }
+        if (updateDownloadDialog != null) {
+            updateDownloadDialog.dismiss();
+            updateDownloadDialog = null;
+        }
+        pendingInstallApk = null;
         updateExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -367,15 +388,161 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder message = new StringBuilder();
         message.append("当前版本 ").append(BuildConfig.VERSION_NAME)
                 .append("，最新版本 ").append(latest.version).append("。");
+        boolean hasApk = !latest.downloadUrl.isEmpty();
+        if (hasApk) {
+            message.append("\n\n点「立即更新」会直接下载并安装新版 APK。");
+        }
         if (!latest.notes.isEmpty()) {
             message.append("\n\n").append(latest.notes);
         }
         new AlertDialog.Builder(this)
                 .setTitle("发现新版本 v" + latest.version)
                 .setMessage(message.toString())
-                .setPositiveButton("去下载", (dialog, which) -> openReleasePage(latest.pageUrl))
+                .setPositiveButton(hasApk ? "立即更新" : "去下载", (dialog, which) -> {
+                    if (hasApk) {
+                        startUpdateDownload(latest);
+                    } else {
+                        openReleasePage(latest.pageUrl);
+                    }
+                })
                 .setNegativeButton("以后再说", null)
                 .show();
+    }
+
+    /** Download the release APK with a progress dialog, then hand it to the package installer. */
+    private void startUpdateDownload(UpdateChecker.Latest latest) {
+        if (updateDownloading) {
+            toast("正在下载更新…");
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (20 * density);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, 0);
+        TextView progressText = new TextView(this);
+        progressText.setText("准备下载…");
+        ProgressBar progressBar = new ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setProgress(0);
+        box.addView(progressText, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        box.addView(progressBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        UpdateChecker.Download download = new UpdateChecker.Download();
+        activeUpdateDownload = download;
+        updateDownloading = true;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("正在下载 v" + latest.version)
+                .setView(box)
+                .setNegativeButton("取消", (d, w) -> download.cancel())
+                .setCancelable(false)
+                .create();
+        updateDownloadDialog = dialog;
+        dialog.show();
+
+        updateExecutor.execute(() -> {
+            try {
+                File apk = UpdateChecker.downloadApk(this, latest, download,
+                        (downloaded, total) -> runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()
+                                    || updateDownloadDialog != dialog) {
+                                return;
+                            }
+                            if (total > 0) {
+                                int percent = (int) Math.min(100, downloaded * 100 / total);
+                                progressBar.setProgress(percent);
+                                progressText.setText(String.format(Locale.US,
+                                        "已下载 %d%%（%s / %s）", percent,
+                                        Formatter.formatShortFileSize(this, downloaded),
+                                        Formatter.formatShortFileSize(this, total)));
+                            } else {
+                                progressText.setText("已下载 "
+                                        + Formatter.formatShortFileSize(this, downloaded));
+                            }
+                        }));
+                runOnUiThread(() -> {
+                    finishUpdateDownloadDialog(dialog);
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    if (download.isCancelled()) {
+                        toast("已取消下载");
+                        return;
+                    }
+                    beginUpdateInstall(apk);
+                });
+            } catch (Exception e) {
+                boolean cancelled = download.isCancelled();
+                runOnUiThread(() -> {
+                    finishUpdateDownloadDialog(dialog);
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    toast(cancelled ? "已取消下载"
+                            : "下载失败：" + (e.getMessage() == null
+                                    ? e.getClass().getSimpleName() : e.getMessage()));
+                });
+            }
+        });
+    }
+
+    private void finishUpdateDownloadDialog(AlertDialog dialog) {
+        updateDownloading = false;
+        activeUpdateDownload = null;
+        if (updateDownloadDialog == dialog) {
+            updateDownloadDialog = null;
+            if (dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        }
+    }
+
+    /**
+     * On Android 8+ installing an APK needs the user to allow "install unknown apps" for this
+     * app. Send them to that screen and retry automatically when they come back.
+     */
+    private void beginUpdateInstall(File apk) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallApk = apk;
+            toast("请允许「象棋支招」安装未知应用，返回后自动安装");
+            try {
+                startActivity(new Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                pendingInstallApk = null;
+                toast("无法打开安装权限设置：" + e.getMessage());
+            }
+            return;
+        }
+        installUpdateApk(apk);
+    }
+
+    private void maybeInstallPendingUpdate() {
+        if (pendingInstallApk == null) {
+            return;
+        }
+        File apk = pendingInstallApk;
+        pendingInstallApk = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !getPackageManager().canRequestPackageInstalls()) {
+            toast("未允许安装未知应用，更新已取消");
+            return;
+        }
+        installUpdateApk(apk);
+    }
+
+    private void installUpdateApk(File apk) {
+        try {
+            UpdateChecker.install(this, apk);
+        } catch (Exception e) {
+            toast("无法启动安装：" + (e.getMessage() == null
+                    ? e.getClass().getSimpleName() : e.getMessage()));
+        }
     }
 
     private void openReleasePage(String url) {

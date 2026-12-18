@@ -443,6 +443,11 @@ public class BoardRecogniser {
                 }
                 iter++;
             }
+            // A cell whose winning glyph is not clearly ahead of a rival is often a red/black
+            // piece pair whose characters look alike in grayscale (炮/砲, 俥/車, ...). The
+            // piece colours are a strong extra signal, so re-check just those cells against the
+            // colour templates before reporting them as ambiguous.
+            resolveAmbiguousInColor(frame, reading);
             // A piece held under the player's finger is drawn scaled and lifted; give those
             // squares a second, wider look before deciding they are empty.
             recoverPickedUp(frame, source, reading);
@@ -1025,6 +1030,80 @@ public class BoardRecogniser {
      * <p>The recovered cell keeps the square's own centre rather than the lifted position, so
      * the lattice refit (already done) and the overlays are unaffected.
      */
+    /**
+     * Re-classify occupied cells whose grayscale margin is below {@code marginThreshold} using
+     * the colour templates, keeping the change only when the colour match itself is confident.
+     *
+     * <p>Grayscale is what makes the ordinary read cheap, and the two sides use different
+     * characters, so side usually falls out of the glyph shape. A few pairs — most visibly red
+     * 炮 and black 砲 — differ mainly in the coloured ink, and under a little blur the wrong
+     * side can lead the right one by a hair. The ambiguity check then rejects the whole frame
+     * ("1 个棋子置信度偏低"). Colour separates those pairs decisively, and running it only for
+     * cells that actually landed in doubt costs almost nothing on a normal board.
+     */
+    private void resolveAmbiguousInColor(Mat frame, BoardReading reading) {
+        List<CellReading> cells = reading.cells;
+        List<Integer> ambiguous = new ArrayList<>();
+        for (int i = 0; i < cells.size(); i++) {
+            CellReading cell = cells.get(i);
+            if (cell.code != null && cell.margin < marginThreshold) {
+                ambiguous.add(i);
+            }
+        }
+        if (ambiguous.isEmpty()) {
+            return;
+        }
+        BoardGeometry g = reading.geometry;
+        int baseW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
+        int baseH = clampWindow((int) Math.round(CANON * (g.stepY / REFERENCE.stepY)));
+        double unitX = baseW / (double) CANON;
+        double unitY = baseH / (double) CANON;
+
+        Mat color = toBgra(frame);
+        try {
+            Scratch sc = SCRATCH.get();
+            for (int index : ambiguous) {
+                CellReading cell = cells.get(index);
+                boolean allowShi = cell.rank < 3 || cell.rank > 6;
+                Match best = null;
+                double bestDx = 0;
+                double bestDy = 0;
+                for (double dy : COARSE_OFFSETS) {
+                    for (double dx : COARSE_OFFSETS) {
+                        int sx = (int) Math.round(
+                                cell.centreX + dx * unitX - baseW / 2.0);
+                        int sy = (int) Math.round(
+                                cell.centreY + dy * unitY - baseH / 2.0);
+                        Match m = scoreWindowColor(color, sx, sy, baseW, baseH, sc, allowShi);
+                        if (m != null && m.code != null
+                                && (best == null || m.score > best.score)) {
+                            best = m;
+                            bestDx = dx * unitX;
+                            bestDy = dy * unitY;
+                        }
+                    }
+                }
+                if (best != null
+                        && best.score >= presenceThreshold - SCORE_SLACK
+                        && best.margin >= marginThreshold) {
+                    cells.set(index, new CellReading(
+                            cell.file,
+                            cell.rank,
+                            best.code,
+                            best.score,
+                            best.margin,
+                            (float) (cell.centreX + bestDx),
+                            (float) (cell.centreY + bestDy),
+                            (float) (cell.offsetX + bestDx),
+                            (float) (cell.offsetY + bestDy)
+                    ));
+                }
+            }
+        } finally {
+            color.release();
+        }
+    }
+
     private void recoverPickedUp(Mat frame, Mat gray, BoardReading reading) {
         BoardGeometry g = reading.geometry;
         int baseW = clampWindow((int) Math.round(CANON * (g.stepX / REFERENCE.stepX)));
@@ -1165,12 +1244,18 @@ public class BoardRecogniser {
 
     /** Crop one window and score it in colour, or null when the crop falls outside the frame. */
     private Match scoreWindowColor(Mat src, int sx, int sy, int w, int h, Scratch sc) {
+        return scoreWindowColor(src, sx, sy, w, h, sc, true);
+    }
+
+    private Match scoreWindowColor(Mat src, int sx, int sy, int w, int h, Scratch sc,
+                                   boolean allowShi) {
         if (!copyWindow(src, sx, sy, w, h, sc.window)) {
             return null;
         }
         Imgproc.resize(sc.window, sc.shrunk, CANON_SIZE);
         readPixelsColor(sc.shrunk, sc);
-        return classifyColor(sc);
+        prepareCropColor(sc);
+        return classifyPrepared(colorTemplates, sc, allowShi, true);
     }
 
     /** The winner of one scoring pass: best template, its score, and its lead over the best
