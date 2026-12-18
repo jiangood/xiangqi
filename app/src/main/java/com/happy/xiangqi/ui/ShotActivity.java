@@ -23,7 +23,6 @@ import androidx.exifinterface.media.ExifInterface;
 
 import com.happy.xiangqi.capture.BmpMat;
 import com.happy.xiangqi.core.Advisor;
-import com.happy.xiangqi.core.Diagnostics;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
@@ -40,7 +39,6 @@ import org.opencv.core.Mat;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -81,7 +79,6 @@ public class ShotActivity extends AppCompatActivity {
             status.setText("没有收到图片");
             return;
         }
-        Diagnostics.Timings timings = new Diagnostics.Timings();
         Bitmap bmp = null;
         try {
             bmp = load(uri);
@@ -99,8 +96,7 @@ public class ShotActivity extends AppCompatActivity {
         Thread warm = new Thread(this::startEngineQuietly, "xiangqi-engine-start");
         warm.setDaemon(true);
         warm.start();
-        timings.mark("读图");
-        run(timings);
+        run();
     }
 
     private Bitmap load(Uri uri) throws IOException {
@@ -202,7 +198,6 @@ public class ShotActivity extends AppCompatActivity {
                 if (uri == null) {
                     return;
                 }
-                Diagnostics.Timings timings = new Diagnostics.Timings();
                 Bitmap bmp = null;
                 try {
                     bmp = load(uri);
@@ -217,12 +212,11 @@ public class ShotActivity extends AppCompatActivity {
                 }
                 source = bmp;
                 image.setImageBitmap(bmp);
-                timings.mark("读图");
-                run(timings);
+                run();
             });
 
     /** Recognise, validate, then search. Re-entrant: a run still in flight is left to finish. */
-    private void run(Diagnostics.Timings timings) {
+    private void run() {
         final Bitmap bmp = source;
         if (bmp == null) {
             return;
@@ -252,10 +246,7 @@ public class ShotActivity extends AppCompatActivity {
                 } finally {
                     mat.release();
                 }
-                timings.mark("识别");
-
                 List<String> problems = BoardValidator.validate(read);
-                timings.mark("校验");
                 if (!problems.isEmpty()) {
                     show(read, null, join(problems, "；"), null,
                             System.currentTimeMillis() - t0);
@@ -268,24 +259,11 @@ public class ShotActivity extends AppCompatActivity {
                 ensureEngineStarted();
                 PikafishEngine eng = engine;
                 Analysis result = eng.analyseDepth(fen, depth, 1);
-                List<String> transcript = new ArrayList<>(eng.lastExchange());
-                timings.mark("引擎");
                 analysis = result;
                 Advisor.publishReading(read);
                 Advisor.publishAnalysis(result);
                 long elapsed = System.currentTimeMillis() - t0;
                 show(read, result, null, null, elapsed);
-                timings.mark("绘制");
-                // Archive the recommendation automatically; the record list on the main screen is
-                // where it is reviewed, so there is no manual save button. It goes after the
-                // result because PNG-compressing a full frame takes ~0.8 s.
-                try {
-                    Diagnostics.record(this, "shot", "auto", read, result,
-                            transcript, bmp, timings);
-                } catch (Throwable archiveFailure) {
-                    // A failed diagnostic copy must not replace an answer that is already shown.
-                    Log.w(TAG, "cannot archive the recommendation", archiveFailure);
-                }
             } catch (Throwable t) {
                 // Recognition and the engine both run off the UI thread, and a failure there
                 // used to take the whole process down with it, which reads as the app simply

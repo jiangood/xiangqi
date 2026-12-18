@@ -63,38 +63,17 @@
             app:cornerRadius="12dp"
             app:strokeColor="#3A3A3A" />
 
-        <LinearLayout
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/buttonPickShot"
+            style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="48dp"
             android:layout_marginTop="12dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/buttonPickShot"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:backgroundTint="#1E1E1E"
-                android:text="选图分析"
-                android:textColor="#F5F5F5"
-                app:cornerRadius="12dp"
-                app:strokeColor="#3A3A3A" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/buttonRecords"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:backgroundTint="#1E1E1E"
-                android:text="记录"
-                android:textColor="#F5F5F5"
-                app:cornerRadius="12dp"
-                app:strokeColor="#3A3A3A" />
-        </LinearLayout>
+            android:backgroundTint="#1E1E1E"
+            android:text="选图分析"
+            android:textColor="#F5F5F5"
+            app:cornerRadius="12dp"
+            app:strokeColor="#3A3A3A" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/buttonToggleSettings"

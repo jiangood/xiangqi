@@ -68,8 +68,6 @@ public class PikafishEngine {
     private BufferedReader reader;
     private volatile boolean ready = false;
     private volatile String engineId = "Pikafish";
-    /** Raw lines of the last search; see {@link #lastExchange()}. Never null. */
-    private volatile List<String> lastExchange = Collections.emptyList();
 
     public PikafishEngine(Context context) {
         this.context = context;
@@ -337,10 +335,7 @@ public class PikafishEngine {
         long nodes = 0L;
         int bestDepth = 0;
         boolean sawBestmove = false;
-        // Raw engine output for this search, kept so a bad recommendation can be examined after
-        // the fact (see Diagnostics). Bounded: a long search prints a lot of info lines.
-        List<String> exchange = new ArrayList<>();
-        lastExchange = exchange;
+        int linesRead = 0;
 
         while (true) {
             String line;
@@ -352,9 +347,7 @@ public class PikafishEngine {
             if (line == null) {
                 break;
             }
-            if (exchange.size() < 200) {
-                exchange.add(line);
-            }
+            linesRead++;
             if (line.startsWith("info ")) {
                 Integer d = parseInt(line, "depth");
                 if (d != null && d > 0) {
@@ -393,7 +386,7 @@ public class PikafishEngine {
             // the caller needs to know the engine is gone so it can restart it.
             ready = false;
             throw new IllegalStateException(
-                    "引擎没有返回着法（进程已退出，已读 " + exchange.size() + " 行输出）");
+                    "引擎没有返回着法（进程已退出，已读 " + linesRead + " 行输出）");
         }
         // bestmove (none) (some builds write 0000) is the engine's only honest "no move": the
         // side to move has none. Everything else means the search really produced a move.
@@ -438,15 +431,6 @@ public class PikafishEngine {
                 System.currentTimeMillis() - t0,
                 noMoves
         );
-    }
-
-    /**
-     * The raw UCI output of the most recent search, oldest line first, as far as it was read
-     * before the search ended. Bounded to the last 200 lines. Used by the on-device diagnostics
-     * to explain a bad or missing recommendation. Empty before the first search.
-     */
-    public List<String> lastExchange() {
-        return lastExchange;
     }
 
     /** Read and discard pending output so the next command starts from a clean state. */

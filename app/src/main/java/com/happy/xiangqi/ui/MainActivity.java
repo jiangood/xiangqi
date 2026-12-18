@@ -98,8 +98,6 @@ public class MainActivity extends AppCompatActivity {
         b.buttonToggleSettings.setOnClickListener(v -> toggleSettings());
         b.buttonHelp.setOnClickListener(v -> showHelp());
         b.buttonLaunchJj.setOnClickListener(v -> launchJjXiangqi());
-        b.buttonRecords.setOnClickListener(v ->
-                startActivity(new Intent(this, RecordsActivity.class)));
         b.buttonStartStop.setOnClickListener(v -> {
             if (CaptureService.isRunning()) {
                 CaptureService.stop(this);
