@@ -25,7 +25,7 @@ public class OpeningsAndEndgamesTest {
 
     @Test
     public void startPositionReadsExactly() {
-        assertEquals("template count from manifest", 32, Fixtures.recogniser().getTemplateCount());
+        assertEquals("template count from manifest", 33, Fixtures.recogniser().getTemplateCount());
 
         List<Fixtures.Reference> refs = Fixtures.references();
         System.out.println("bulk references without sidecars: " + refs.size());

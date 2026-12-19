@@ -2,7 +2,8 @@
   "cropSize": 96,
   "codes": {
     "b_jiang": [
-      "b_jiang_0"
+      "b_jiang_0",
+      "b_jiang_1"
     ],
     "b_ju": [
       "b_ju_0",
@@ -62,5 +63,5 @@
       "r_xiang_1"
     ]
   },
-  "total": 32
+  "total": 33
 }

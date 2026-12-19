@@ -163,7 +163,7 @@ public class CaptureService extends Service {
                 overlay.showMessage("引擎启动失败：" + t.getMessage());
             }
         }
-        // Decoding the 32 templates is ~35-80 ms. Doing it now, while the user is still
+        // Decoding the 33 templates is ~35-80 ms. Doing it now, while the user is still
         // switching back to the game, keeps it off the first tap.
         try {
             recogniser().load();
