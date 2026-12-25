@@ -84,6 +84,15 @@ public class Settings {
         sp.edit().putBoolean("show_fen_v2", v).apply();
     }
 
+    /** Whether a capture should also draw the recognised pieces on screen. */
+    public boolean isShowRecognition() {
+        return sp.getBoolean("show_recognition", false);
+    }
+
+    public void setShowRecognition(boolean v) {
+        sp.edit().putBoolean("show_recognition", v).apply();
+    }
+
     /** Whether opening the app should immediately ask for capture and show the overlay. */
     public boolean isAutoStart() {
         return sp.getBoolean("auto_start", true);

@@ -233,7 +233,9 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("使用说明")
                 .setMessage("1. 点「启动」，按提示授予录屏和悬浮窗权限\n"
                         + "2. 点「打开 JJ 象棋」，或切回任意象棋游戏\n"
-                        + "3. 点悬浮提示框，识别棋盘并显示推荐走法\n\n"
+                        + "3. 点悬浮提示框，识别棋盘并显示推荐走法\n"
+                        + "   在设置里打开「点击时显示识别结果」后，识别到的棋子会直接标在棋盘上\n"
+                        + "   双击悬浮提示框可让标注消失\n\n"
                         + "也可以点「选图分析」，从相册选一张棋盘截图复盘。")
                 .setPositiveButton("知道了", null)
                 .show();
@@ -307,6 +309,14 @@ public class MainActivity extends AppCompatActivity {
         b.checkShowFen.setChecked(settings.isShowFen());
         b.checkShowFen.setOnCheckedChangeListener(
                 (button, checked) -> settings.setShowFen(checked));
+
+        b.checkLiveRecognition.setChecked(settings.isShowRecognition());
+        b.checkLiveRecognition.setOnCheckedChangeListener((button, checked) -> {
+            settings.setShowRecognition(checked);
+            if (!checked && CaptureService.isRunning()) {
+                CaptureService.clearMarks(this);
+            }
+        });
 
         b.checkAutoStart.setChecked(settings.isAutoStart());
         b.checkAutoStart.setOnCheckedChangeListener(

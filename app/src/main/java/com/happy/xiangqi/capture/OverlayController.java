@@ -2,10 +2,15 @@ package com.happy.xiangqi.capture;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.RelativeSizeSpan;
@@ -21,6 +26,10 @@ import android.widget.TextView;
 import com.happy.xiangqi.core.Settings;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
+import com.happy.xiangqi.vision.BoardGeometry;
+import com.happy.xiangqi.vision.BoardReading;
+import com.happy.xiangqi.vision.BoardRenderer;
+import com.happy.xiangqi.vision.CellReading;
 
 /**
  * Overlay windows: one small always-on-top bubble that both triggers a capture and reports the
@@ -35,6 +44,8 @@ public class OverlayController {
 
     /** How long a recommendation (or an error) stays in the caption before reverting. */
     private static final long ADVICE_RESET_MS = 10_000L;
+    /** Window in which a second tap counts as a double tap that clears the marks. */
+    private static final long DOUBLE_TAP_MS = 320L;
 
     private final Context context;
     private final Runnable onCaptureTapped;
@@ -45,6 +56,8 @@ public class OverlayController {
 
     private View button;
     private TextView status;
+    /** Full-screen transparent overlay that draws recognition marks; null until first shown. */
+    private MarkView marks;
 
     /** Reverts the caption to the idle prompt once the advice has been up for ten seconds. */
     private final Runnable resetAdvice = () -> {
@@ -59,6 +72,9 @@ public class OverlayController {
     private int startX;
     private int startY;
     private boolean moved;
+    private long lastTapAt;
+    /** Single tap waiting to see whether a second tap makes it a double tap. */
+    private Runnable pendingTap;
 
     public OverlayController(Context context, Runnable onCaptureTapped) {
         this.context = context;
@@ -140,7 +156,20 @@ public class OverlayController {
                 }
                 case MotionEvent.ACTION_UP:
                     if (!moved) {
-                        onCaptureTapped.run();
+                        long now = SystemClock.uptimeMillis();
+                        if (pendingTap != null && now - lastTapAt <= DOUBLE_TAP_MS) {
+                            handler.removeCallbacks(pendingTap);
+                            pendingTap = null;
+                            lastTapAt = 0L;
+                            clearMarks();
+                        } else {
+                            lastTapAt = now;
+                            pendingTap = () -> {
+                                pendingTap = null;
+                                onCaptureTapped.run();
+                            };
+                            handler.postDelayed(pendingTap, DOUBLE_TAP_MS);
+                        }
                     } else {
                         // Remember the spot so the button comes back where the user left it.
                         settings.setFloatingPosition(lp.x, lp.y);
@@ -237,6 +266,65 @@ public class OverlayController {
         return null;
     }
 
+    /**
+     * Show the recognised pieces from a capture: a ring around every piece and a small glyph
+     * badge just outside it, green when the piece type is settled and red when the winning
+     * template is barely ahead of a rival. The marks stay until the next capture or a double
+     * tap on the floating bubble. They sit outside the central disc the recogniser scores, so
+     * even if a later frame contains them they cannot change the reading.
+     */
+    public void showMarks(BoardReading reading, int frameWidth, int frameHeight) {
+        if (reading == null || frameWidth <= 0 || frameHeight <= 0) {
+            return;
+        }
+        handler.post(() -> {
+            ensureButton();
+            ensureMarks();
+            if (marks != null) {
+                marks.setReading(reading, frameWidth, frameHeight);
+                marks.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    /** Hide the recognition marks (double tap or option turned off). */
+    public void clearMarks() {
+        handler.post(() -> {
+            if (marks != null) {
+                marks.clear();
+                marks.setVisibility(View.GONE);
+            }
+        });
+    }
+
+    private void ensureMarks() {
+        if (marks != null) {
+            return;
+        }
+        MarkView view = new MarkView(context);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                android.graphics.PixelFormat.TRANSLUCENT
+        );
+        lp.gravity = Gravity.TOP | Gravity.START;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Match the captured frame, which includes the system bar areas.
+            lp.setFitInsetsTypes(0);
+        }
+        view.setVisibility(View.GONE);
+        try {
+            wm.addView(view, lp);
+            marks = view;
+        } catch (Exception ignored) {
+        }
+    }
+
     public void destroy() {
         handler.removeCallbacksAndMessages(null);
         if (button != null) {
@@ -245,8 +333,108 @@ public class OverlayController {
             } catch (Exception ignored) {
             }
         }
+        if (marks != null) {
+            try {
+                wm.removeView(marks);
+            } catch (Exception ignored) {
+            }
+        }
         button = null;
         status = null;
+        marks = null;
+    }
+
+    private final class MarkView extends View {
+        private static final int CONFIDENT = 0xFF00E676;
+        private static final int WEAK = 0xFFFF5252;
+
+        private BoardReading reading;
+        private int frameWidth = 1;
+        private int frameHeight = 1;
+
+        MarkView(Context c) {
+            super(c);
+            setBackgroundColor(Color.TRANSPARENT);
+        }
+
+        void setReading(BoardReading r, int w, int h) {
+            reading = r;
+            frameWidth = Math.max(1, w);
+            frameHeight = Math.max(1, h);
+            invalidate();
+        }
+
+        void clear() {
+            reading = null;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            BoardReading r = reading;
+            if (r == null || getWidth() <= 0 || getHeight() <= 0) {
+                return;
+            }
+            // Cells and geometry are in capture pixels; scale to this window in case it was
+            // laid out at a different size (insets or a display-size change).
+            float sx = getWidth() / (float) frameWidth;
+            float sy = getHeight() / (float) frameHeight;
+            canvas.save();
+            canvas.scale(sx, sy);
+            drawReading(canvas, r);
+            canvas.restore();
+        }
+
+        private void drawReading(Canvas canvas, BoardReading r) {
+            BoardGeometry g = r.geometry;
+            float radius = (float) (Math.min(g.stepX, g.stepY) * 0.44);
+            if (radius <= 0f) {
+                return;
+            }
+
+            Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(Math.max(2f, radius * 0.08f));
+
+            Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            bg.setStyle(Paint.Style.FILL);
+            bg.setColor(0xD0181818);
+
+            Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
+            label.setTypeface(Typeface.DEFAULT_BOLD);
+            label.setTextAlign(Paint.Align.CENTER);
+            label.setTextSize(radius * 0.55f);
+            Paint.FontMetrics fm = label.getFontMetrics();
+            float textCenterOffset = -(fm.ascent + fm.descent) / 2f;
+
+            for (CellReading cell : r.cells) {
+                if (cell.code == null) {
+                    continue;
+                }
+                boolean confident = cell.margin >= BoardRenderer.CONFIDENT;
+                int color = confident ? CONFIDENT : WEAK;
+                ring.setColor(color);
+                if (!confident) {
+                    ring.setStrokeWidth(Math.max(3f, radius * 0.13f));
+                } else {
+                    ring.setStrokeWidth(Math.max(2f, radius * 0.08f));
+                }
+                canvas.drawCircle(cell.centreX, cell.centreY, radius, ring);
+
+                // The badge is deliberately offset outside the central disc so this overlay
+                // never hides the strokes the recogniser correlates against.
+                String glyph = BoardRenderer.glyph(cell.code);
+                label.setColor(color);
+                float lx = cell.centreX + (float) (g.stepX * 0.40);
+                float ly = cell.centreY - (float) (g.stepY * 0.40);
+                float halfW = label.measureText(glyph) / 2f + label.getTextSize() * 0.20f;
+                float halfH = label.getTextSize() * 0.58f;
+                RectF box = new RectF(lx - halfW, ly - halfH, lx + halfW, ly + halfH);
+                float corner = label.getTextSize() * 0.22f;
+                canvas.drawRoundRect(box, corner, corner, bg);
+                canvas.drawText(glyph, lx, ly + textCenterOffset, label);
+            }
+        }
     }
 
     private int dp(int v) {
