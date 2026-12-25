@@ -6,8 +6,8 @@ plugins {
  * Version, in one place because the APK file name is built from it: a downloaded file should
  * say which build it is without anyone having to sha256 it.
  */
-val appVersionCode = 49
-val appVersionName = "1.0.48"
+val appVersionCode = 50
+val appVersionName = "1.0.49"
 
 /**
  * Release signing comes from the environment (GitHub Actions secrets, or a local shell).
@@ -39,6 +39,14 @@ android {
     }
 
     signingConfigs {
+        // AGP leaves JAR (v1) signing off when minSdk >= 24 because Android 7+ accepts v2/v3,
+        // but some OEM installers (OPPO/ColorOS) still look for the META-INF signature file and
+        // reject a v2-only APK with "安装包没有签名文件". Keep v1 on for debug builds too; the
+        // release build already enables it explicitly.
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
         create("release") {
             // Signing credentials are supplied by GitHub Actions secrets.
             if (!releaseStorePath.isNullOrBlank()) storeFile = rootProject.file(releaseStorePath)
