@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -15,6 +16,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.ScaleXSpan;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -316,6 +318,13 @@ public class OverlayController {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Match the captured frame, which includes the system bar areas.
             lp.setFitInsetsTypes(0);
+            // Lay out over the whole display, including any display cutout. Otherwise the
+            // window starts below the cutout and is shorter than the captured frame.
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
         view.setVisibility(View.GONE);
         try {
@@ -375,14 +384,34 @@ public class OverlayController {
             if (r == null || getWidth() <= 0 || getHeight() <= 0) {
                 return;
             }
-            // Cells and geometry are in capture pixels; scale to this window in case it was
-            // laid out at a different size (insets or a display-size change).
-            float sx = getWidth() / (float) frameWidth;
-            float sy = getHeight() / (float) frameHeight;
+            // Cells and geometry are in capture pixels, which cover the physical display. Map
+            // them through display pixels first, then into this window's own coordinates: an
+            // overlay window can be laid out below a status bar or cutout, so its top is not
+            // screen y=0 and scaling the whole frame into the view's shorter height would
+            // compress the marks downward instead of just offsetting them.
+            int[] screen = displaySize();
+            int[] loc = new int[2];
+            getLocationOnScreen(loc);
+            float sx = screen[0] / (float) frameWidth;
+            float sy = screen[1] / (float) frameHeight;
             canvas.save();
+            canvas.translate(-loc[0], -loc[1]);
             canvas.scale(sx, sy);
             drawReading(canvas, r);
             canvas.restore();
+        }
+
+        private int[] displaySize() {
+            WindowManager wm = (WindowManager) getContext().getSystemService(Context.WINDOW_SERVICE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Rect b = wm.getMaximumWindowMetrics().getBounds();
+                return new int[]{b.width(), b.height()};
+            }
+            DisplayMetrics dm = new DisplayMetrics();
+            @SuppressWarnings("deprecation")
+            android.view.Display display = wm.getDefaultDisplay();
+            display.getRealMetrics(dm);
+            return new int[]{dm.widthPixels, dm.heightPixels};
         }
 
         private void drawReading(Canvas canvas, BoardReading r) {

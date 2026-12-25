@@ -220,6 +220,8 @@
 
 **1.0.49**：修复部分 OPPO/ColorOS 手机安装 debug 包时提示「安装包没有签名文件」。`minSdk` 为 24 时 Android Gradle 插件默认只写 v2/v3 签名、不写 v1（JAR）签名文件 `META-INF/*.RSA`，部分系统安装器仍要求这个文件；现在 debug 构建也显式开启 v1+v2 签名。release 包本来就已开启 v1，无需改动。版本号升到 1.0.49（versionCode 50）。
 
+**1.0.50**：修复识别结果标注的圆圈相对棋子整体偏下、越靠上偏移越大。透明全屏标注窗在挖孔/状态栏机型上会从顶部安全区开始布局且高度小于截图帧，原实现把整帧按窗口宽高缩放，导致纵向位置被压缩偏移；现在标注窗声明覆盖挖孔区域（Android 11+ `ALWAYS`，Android 9+ `SHORT_EDGES`），绘制时改为先将截图帧坐标映射到物理屏幕坐标再减去窗口位置。版本号升到 1.0.50（versionCode 51）。
+
 ## 开发者
 
 源码全部为 Java：`app/src/main/java`、`app/src/test/java`。识别验证和其它单元测试同属 `:app:testDebugUnitTest`，测试源码在 `app/src/test/java/verify/`，直接跑 app 的 `vision` / `engine` 源码，没有复制步骤。
