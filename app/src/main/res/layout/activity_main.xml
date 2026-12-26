@@ -76,6 +76,18 @@
             app:strokeColor="#3A3A3A" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/buttonExit"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="#1E1E1E"
+            android:text="退出应用"
+            android:textColor="#FF8A80"
+            app:cornerRadius="12dp"
+            app:strokeColor="#5A2A2A" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/buttonToggleSettings"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
@@ -127,14 +139,6 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:text="悬浮窗显示 FEN"
-                android:textColor="#D4D4D4"
-                android:textSize="13sp" />
-
-            <CheckBox
-                android:id="@+id/checkLiveRecognition"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="点击时显示识别结果（在棋盘上标注棋子）"
                 android:textColor="#D4D4D4"
                 android:textSize="13sp" />
 
