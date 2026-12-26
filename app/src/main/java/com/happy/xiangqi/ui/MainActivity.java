@@ -318,10 +318,6 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        b.checkShowFen.setChecked(settings.isShowFen());
-        b.checkShowFen.setOnCheckedChangeListener(
-                (button, checked) -> settings.setShowFen(checked));
-
         b.checkLiveRecognition.setChecked(settings.isShowRecognition());
         b.checkLiveRecognition.setOnCheckedChangeListener((button, checked) -> {
             settings.setShowRecognition(checked);

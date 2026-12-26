@@ -73,17 +73,6 @@ public class Settings {
         sp.edit().putInt("threads", v).apply();
     }
 
-    /** Whether the floating caption appends the recognised FEN. Default off. */
-    public boolean isShowFen() {
-        // Renamed from "show_fen" when the default changed from on to off, so an install that
-        // never touched the switch does not keep showing the FEN after the upgrade.
-        return sp.getBoolean("show_fen_v2", false);
-    }
-
-    public void setShowFen(boolean v) {
-        sp.edit().putBoolean("show_fen_v2", v).apply();
-    }
-
     /** Whether a capture should also draw the recognised pieces on screen. Default off. */
     public boolean isShowRecognition() {
         return sp.getBoolean("show_recognition", false);

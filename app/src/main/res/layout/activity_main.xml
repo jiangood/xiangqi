@@ -134,16 +134,8 @@
                 android:layout_marginTop="2dp" />
 
             <CheckBox
-                android:id="@+id/checkShowFen"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="悬浮窗显示 FEN"
-                android:textColor="#D4D4D4"
-                android:textSize="13sp" />
-
-            <CheckBox
                 android:id="@+id/checkLiveRecognition"
+                android:layout_marginTop="8dp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="点击时显示识别结果（在棋盘上标注棋子）"

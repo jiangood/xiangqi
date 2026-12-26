@@ -12,10 +12,6 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.style.RelativeSizeSpan;
-import android.text.style.ScaleXSpan;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
@@ -225,9 +221,7 @@ public class OverlayController {
 
     /**
      * Show the recommendation in the caption under the floating button: the best move and the
-     * MultiPV runner-up on one line, then the FEN of the position that was read. The FEN shares
-     * the caption's width, so it is drawn a little smaller and horizontally compressed to stay
-     * on a single line rather than wrapping.
+     * MultiPV runner-up on one line.
      */
     public void showAdvice(Analysis analysis) {
         MoveAdvice best = analysis.best;
@@ -235,20 +229,11 @@ public class OverlayController {
             showMessage("引擎没有给出走法");
             return;
         }
-        SpannableStringBuilder sb = new SpannableStringBuilder();
+        StringBuilder sb = new StringBuilder();
         sb.append("推荐：").append(best.chinese).append(' ').append(best.scoreText());
         MoveAdvice alt = firstAlternative(analysis);
         if (alt != null) {
             sb.append("　备选：").append(alt.chinese).append(' ').append(alt.scoreText());
-        }
-        if (analysis.fen != null && !analysis.fen.isEmpty() && settings.isShowFen()) {
-            sb.append('\n');
-            int start = sb.length();
-            sb.append(analysis.fen);
-            sb.setSpan(new RelativeSizeSpan(0.85f), start, sb.length(),
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            sb.setSpan(new ScaleXSpan(0.8f), start, sb.length(),
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         showTimed(sb);
     }
