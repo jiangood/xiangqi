@@ -111,13 +111,21 @@ public class Settings {
         sp.edit().putBoolean("shake_trigger", v).apply();
     }
 
-    /** Whether a capture runs automatically on an interval. Default off. */
-    public boolean isTimedCapture() {
+    /**
+     * Whether the screen is checked periodically and a capture is triggered only when a valid
+     * board is detected and its position differs from the last one seen. Default off.
+     */
+    public boolean isAutoCapture() {
+        // Renamed from the short-lived "timed_capture" option when it gained change detection,
+        // so an install that already enabled it keeps it on.
+        if (sp.contains("auto_capture")) {
+            return sp.getBoolean("auto_capture", false);
+        }
         return sp.getBoolean("timed_capture", false);
     }
 
-    public void setTimedCapture(boolean v) {
-        sp.edit().putBoolean("timed_capture", v).apply();
+    public void setAutoCapture(boolean v) {
+        sp.edit().putBoolean("auto_capture", v).apply();
     }
 
     /**

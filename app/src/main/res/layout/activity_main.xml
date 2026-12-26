@@ -167,10 +167,10 @@
                 android:textSize="13sp" />
 
             <CheckBox
-                android:id="@+id/checkTimedCapture"
+                android:id="@+id/checkAutoCapture"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="定时识别（每 5 秒）"
+                android:text="自动识别（棋盘变化时）"
                 android:textColor="#D4D4D4"
                 android:textSize="13sp" />
 
