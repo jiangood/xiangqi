@@ -158,6 +158,22 @@
                 android:textColor="#D4D4D4"
                 android:textSize="13sp" />
 
+            <CheckBox
+                android:id="@+id/checkShakeTrigger"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="摇动手机触发识别"
+                android:textColor="#D4D4D4"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/checkTimedCapture"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="定时识别（每 5 秒）"
+                android:textColor="#D4D4D4"
+                android:textSize="13sp" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

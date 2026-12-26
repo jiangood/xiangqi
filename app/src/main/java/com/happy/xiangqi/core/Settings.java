@@ -102,6 +102,24 @@ public class Settings {
         sp.edit().putBoolean("auto_start", v).apply();
     }
 
+    /** Whether shaking the phone triggers a capture. Default off. */
+    public boolean isShakeTrigger() {
+        return sp.getBoolean("shake_trigger", false);
+    }
+
+    public void setShakeTrigger(boolean v) {
+        sp.edit().putBoolean("shake_trigger", v).apply();
+    }
+
+    /** Whether a capture runs automatically on an interval. Default off. */
+    public boolean isTimedCapture() {
+        return sp.getBoolean("timed_capture", false);
+    }
+
+    public void setTimedCapture(boolean v) {
+        sp.edit().putBoolean("timed_capture", v).apply();
+    }
+
     /**
      * Epoch millis of the last successful "is there a new release?" check; 0 means never. The
      * startup check runs at most once a day, and only a successful check moves this forward.

@@ -245,6 +245,7 @@ public class MainActivity extends AppCompatActivity {
                         + "2. 点「打开 JJ 象棋」，或切回任意象棋游戏\n"
                         + "3. 点悬浮提示框，识别棋盘并显示推荐走法\n"
                         + "   长按悬浮提示框打开本应用主界面，点「退出应用」可完全退出\n"
+                        + "   设置里可勾选「摇动手机触发识别」或「定时识别」，默认关闭\n"
                         + "   设置里打开「点击时显示识别结果」后，每次识别会在棋盘上标注棋子（默认关闭）\n\n"
                         + "也可以点「选图分析」，从相册选一张棋盘截图复盘。")
                 .setPositiveButton("知道了", null)
@@ -331,6 +332,18 @@ public class MainActivity extends AppCompatActivity {
         b.checkAutoStart.setChecked(settings.isAutoStart());
         b.checkAutoStart.setOnCheckedChangeListener(
                 (button, checked) -> settings.setAutoStart(checked));
+
+        b.checkShakeTrigger.setChecked(settings.isShakeTrigger());
+        b.checkShakeTrigger.setOnCheckedChangeListener((button, checked) -> {
+            settings.setShakeTrigger(checked);
+            CaptureService.refreshModes(this);
+        });
+
+        b.checkTimedCapture.setChecked(settings.isTimedCapture());
+        b.checkTimedCapture.setOnCheckedChangeListener((button, checked) -> {
+            settings.setTimedCapture(checked);
+            CaptureService.refreshModes(this);
+        });
     }
 
     /** Current version plus the manual check button. */

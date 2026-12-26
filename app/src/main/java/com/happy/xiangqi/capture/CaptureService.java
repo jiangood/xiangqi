@@ -11,6 +11,10 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
@@ -21,6 +25,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.WindowManager;
@@ -28,6 +33,7 @@ import android.view.WindowManager;
 import androidx.core.app.NotificationCompat;
 
 import com.happy.xiangqi.core.Advisor;
+import com.happy.xiangqi.core.Settings;
 import com.happy.xiangqi.engine.Analysis;
 import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
@@ -59,11 +65,14 @@ public class CaptureService extends Service {
     private static final int NOTIFICATION_ID = 4711;
     /** Ask the engine for the single best move; deeper than MultiPV 2 at the same depth. */
     private static final int MULTI_PV = 1;
+    /** Gap between automatic captures when the timed mode is enabled. */
+    private static final long TIMED_INTERVAL_MS = 5_000L;
 
     public static final String ACTION_START = "com.happy.xiangqi.START_CAPTURE";
     public static final String ACTION_STOP = "com.happy.xiangqi.STOP_CAPTURE";
     public static final String ACTION_RESTART_ENGINE = "com.happy.xiangqi.RESTART_ENGINE";
     public static final String ACTION_CLEAR_MARKS = "com.happy.xiangqi.CLEAR_MARKS";
+    public static final String ACTION_REFRESH_MODES = "com.happy.xiangqi.REFRESH_MODES";
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_RESULT_DATA = "resultData";
 
@@ -85,6 +94,36 @@ public class CaptureService extends Service {
     private OverlayController overlay;
     private volatile boolean busy = false;
     private Handler handler;
+
+    private final ShakeDetector shakeDetector = new ShakeDetector();
+    private SensorManager sensorManager;
+    private boolean shakeRegistered;
+    private final SensorEventListener shakeListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            float x = event.values[0];
+            float y = event.values[1];
+            float z = event.values[2];
+            if (shakeDetector.onSample(x, y, z, SystemClock.elapsedRealtime())) {
+                Log.i(TAG, "shake triggered capture");
+                onCaptureRequested();
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        }
+    };
+    private final Runnable timerTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!Advisor.getSettings().isTimedCapture() || projection == null) {
+                return;
+            }
+            onCaptureRequested();
+            handler.postDelayed(this, TIMED_INTERVAL_MS);
+        }
+    };
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -123,8 +162,61 @@ public class CaptureService extends Service {
             if (overlay != null) {
                 overlay.clearMarks();
             }
+        } else if (ACTION_REFRESH_MODES.equals(action)) {
+            applyTriggerModes();
         }
         return START_NOT_STICKY;
+    }
+
+    /**
+     * Start or stop the optional trigger modes (shake, timer) to match Settings. Called after
+     * the projection is ready and whenever the settings checkboxes change while running.
+     */
+    private void applyTriggerModes() {
+        handler.post(() -> {
+            Settings settings = Advisor.getSettings();
+            if (settings.isShakeTrigger()) {
+                registerShake();
+            } else {
+                unregisterShake();
+            }
+            handler.removeCallbacks(timerTick);
+            if (settings.isTimedCapture() && projection != null) {
+                handler.postDelayed(timerTick, TIMED_INTERVAL_MS);
+            }
+        });
+    }
+
+    private void registerShake() {
+        if (shakeRegistered) {
+            return;
+        }
+        if (sensorManager == null) {
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        }
+        Sensor accelerometer = sensorManager != null
+                ? sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
+        if (accelerometer == null) {
+            Log.w(TAG, "no accelerometer; shake trigger unavailable");
+            return;
+        }
+        shakeDetector.reset();
+        shakeRegistered = sensorManager.registerListener(
+                shakeListener, accelerometer, SensorManager.SENSOR_DELAY_GAME, handler);
+        if (!shakeRegistered) {
+            Log.w(TAG, "could not register accelerometer listener");
+        }
+    }
+
+    private void unregisterShake() {
+        if (!shakeRegistered) {
+            return;
+        }
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(shakeListener);
+        }
+        shakeRegistered = false;
+        shakeDetector.reset();
     }
 
     // ------------------------------------------------------------------ setup
@@ -179,6 +271,7 @@ public class CaptureService extends Service {
         if (overlay != null) {
             overlay.showBubble("点击识别");
         }
+        applyTriggerModes();
         Log.i(TAG, "ready at " + w + "x" + h);
     }
 
@@ -514,6 +607,10 @@ public class CaptureService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (handler != null) {
+            handler.removeCallbacks(timerTick);
+        }
+        unregisterShake();
         if (overlay != null) {
             overlay.destroy();
         }
@@ -535,6 +632,19 @@ public class CaptureService extends Service {
         try {
             Intent i = new Intent(context, CaptureService.class);
             i.setAction(ACTION_RESTART_ENGINE);
+            context.startService(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Re-read the shake/timer settings; a no-op while the service is not running. */
+    public static void refreshModes(Context context) {
+        if (!running) {
+            return;
+        }
+        try {
+            Intent i = new Intent(context, CaptureService.class);
+            i.setAction(ACTION_REFRESH_MODES);
             context.startService(i);
         } catch (Exception ignored) {
         }
