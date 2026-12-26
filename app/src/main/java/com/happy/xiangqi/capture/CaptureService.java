@@ -39,6 +39,8 @@ import com.happy.xiangqi.engine.MoveAdvice;
 import com.happy.xiangqi.engine.PikafishEngine;
 import com.happy.xiangqi.ui.MainActivity;
 import com.happy.xiangqi.vision.AndroidTemplateSource;
+import com.happy.xiangqi.vision.BoardFrameSampler;
+import com.happy.xiangqi.vision.BoardGeometry;
 import com.happy.xiangqi.vision.BoardReading;
 import com.happy.xiangqi.vision.BoardRecogniser;
 import com.happy.xiangqi.vision.BoardValidator;
@@ -66,8 +68,8 @@ public class CaptureService extends Service {
     private static final int NOTIFICATION_ID = 4711;
     /** Ask the engine for the single best move; deeper than MultiPV 2 at the same depth. */
     private static final int MULTI_PV = 1;
-    /** How often the auto mode samples the screen looking for a board change. */
-    private static final long AUTO_CHECK_INTERVAL_MS = 5_000L;
+    /** Auto mode samples the screen at a fixed interval. */
+    private static final long AUTO_CHECK_INTERVAL_MS = 2_000L;
 
     public static final String ACTION_START = "com.happy.xiangqi.START_CAPTURE";
     public static final String ACTION_STOP = "com.happy.xiangqi.STOP_CAPTURE";
@@ -115,18 +117,45 @@ public class CaptureService extends Service {
         public void onAccuracyChanged(Sensor sensor, int accuracy) {
         }
     };
-    private boolean autoEnabled;
-    private final BoardChangeDetector autoBoards = new BoardChangeDetector();
+    private volatile boolean autoEnabled;
+    private final AutoTurnTracker autoTurns = new AutoTurnTracker();
+    private final FrameChangeDetector autoFrameChanges = new FrameChangeDetector();
+    /** Last recognised valid board; reused on ticks where only the turn indicator changed. */
+    private volatile BoardReading autoLastReading;
     private final Runnable autoCheckTick = new Runnable() {
         @Override
         public void run() {
             if (!autoEnabled || !Advisor.getSettings().isAutoCapture() || projection == null) {
                 return;
             }
-            onAutoCheckRequested();
-            handler.postDelayed(this, AUTO_CHECK_INTERVAL_MS);
+            if (busy) {
+                scheduleNextAutoCheck();
+                return;
+            }
+            busy = true;
+            executor.execute(() -> {
+                try {
+                    runAutoCheck();
+                } catch (Throwable t) {
+                    Log.w(TAG, "auto check failed", t);
+                } finally {
+                    busy = false;
+                    // Re-arm on the handler thread at the fixed 2 s cadence.
+                    handler.post(() -> {
+                        if (autoEnabled && Advisor.getSettings().isAutoCapture()
+                                && projection != null) {
+                            scheduleNextAutoCheck();
+                        }
+                    });
+                }
+            });
         }
     };
+
+    private void scheduleNextAutoCheck() {
+        handler.removeCallbacks(autoCheckTick);
+        handler.postDelayed(autoCheckTick, AUTO_CHECK_INTERVAL_MS);
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -188,13 +217,16 @@ public class CaptureService extends Service {
                 if (!autoEnabled) {
                     autoEnabled = true;
                     // The first valid board is only the baseline; a move changes it and triggers.
-                    autoBoards.reset();
-                    handler.removeCallbacks(autoCheckTick);
-                    handler.postDelayed(autoCheckTick, AUTO_CHECK_INTERVAL_MS);
+                    autoTurns.reset();
+                    autoFrameChanges.reset();
+                    autoLastReading = null;
+                    scheduleNextAutoCheck();
                 }
             } else {
                 autoEnabled = false;
-                autoBoards.reset();
+                autoTurns.reset();
+                autoFrameChanges.reset();
+                autoLastReading = null;
                 handler.removeCallbacks(autoCheckTick);
             }
         });
@@ -418,26 +450,6 @@ public class CaptureService extends Service {
     }
 
     /**
-     * Periodic auto-mode probe. Runs on the same executor as a tap, so the two never overlap.
-     * Errors stay in the log: not being on the board screen must not spam the caption.
-     */
-    private void onAutoCheckRequested() {
-        if (busy) {
-            return;
-        }
-        busy = true;
-        executor.execute(() -> {
-            try {
-                runAutoCheck();
-            } catch (Throwable t) {
-                Log.w(TAG, "auto check failed", t);
-            } finally {
-                busy = false;
-            }
-        });
-    }
-
-    /**
      * Screenshot -&gt; recognise -&gt; validate -&gt; search -&gt; advise.
      *
      * <p>Run once per tap of the floating button. A frame whose board cannot be validated is
@@ -491,9 +503,9 @@ public class CaptureService extends Service {
         }
 
         String fen = reading.toFen();
-        // Keep the auto mode baseline current, so a tap on this position does not make the next
-        // auto tick think the board changed and analyse it a second time.
-        autoBoards.observe(fen);
+        // Record the position, but only mark it as advised once this capture really asks for a
+        // move; a tap during the opponent's turn must not silence the auto tick on our turn.
+        autoTurns.noteSeen(fen, ourTurn);
         if (!ourTurn) {
             Log.i(TAG, "capture ignored: bottom player is not to move (opponent turn or replay)");
             if (overlay != null) {
@@ -501,6 +513,7 @@ public class CaptureService extends Service {
             }
             return;
         }
+        autoTurns.noteAdvised(fen);
         Advisor.publishReading(reading);
         if (overlay != null) {
             if (Advisor.getSettings().isShowRecognition()) {
@@ -513,10 +526,11 @@ public class CaptureService extends Service {
     }
 
     /**
-     * Auto mode: sample the screen, recognise the board, and only ask the engine for advice when
-     * a valid board is present and its position differs from the last valid one seen. The first
-     * valid board becomes the baseline without triggering; leaving the board screen or an
-     * unchanged position is silent.
+     * Auto mode: sample every 2 s. Full recognition runs only when the board pixels changed;
+     * on unchanged frames the turn indicator is still checked against the cached board, because
+     * the opponent can move during their own countdown and then the countdown switches to us
+     * without any further board change. Advice is requested once per position when the bottom
+     * player's countdown is showing; the first valid board only establishes the baseline.
      */
     private void runAutoCheck() {
         ImageReader reader = imageReader;
@@ -529,48 +543,66 @@ public class CaptureService extends Service {
         }
         int frameW = bmp.getWidth();
         int frameH = bmp.getHeight();
-        BoardReading reading;
-        boolean ourTurn;
         Mat mat = BmpMat.toMat(bmp);
         try {
-            reading = recogniseFrame(mat);
-            ourTurn = TurnIndicator.isBottomPlayersTurn(mat, reading.geometry);
-        } catch (Throwable t) {
-            Log.w(TAG, "auto check recognition failed", t);
-            return;
+            BoardGeometry geometry = BoardGeometry.fromFractions(
+                    frameW, frameH, Advisor.getSettings().geometry());
+            byte[] snapshot = BoardFrameSampler.sample(mat, geometry);
+            boolean boardPixelsChanged = snapshot == null || autoFrameChanges.observe(snapshot);
+            BoardReading reading;
+            boolean shouldAdvise;
+            if (boardPixelsChanged) {
+                boolean ourTurn;
+                try {
+                    reading = recogniseFrame(mat);
+                    ourTurn = TurnIndicator.isBottomPlayersTurn(mat, reading.geometry);
+                } catch (Throwable t) {
+                    autoLastReading = null;
+                    Log.w(TAG, "auto check recognition failed", t);
+                    return;
+                }
+                List<String> problems = validate(reading);
+                if (!problems.isEmpty()) {
+                    autoLastReading = null;
+                    Log.d(TAG, "auto check: no valid board (" + problems.get(0) + ")");
+                    return;
+                }
+                String fen = reading.toFen();
+                shouldAdvise = autoTurns.observeRecognition(fen, ourTurn);
+                autoLastReading = reading;
+                if (shouldAdvise) {
+                    Log.i(TAG, "auto check: advise " + fen.split(" ")[0]);
+                } else {
+                    Log.d(TAG, "auto check: position " + fen.split(" ")[0]
+                            + (ourTurn ? " already advised / settling" : " not our turn"));
+                    return;
+                }
+            } else {
+                reading = autoLastReading;
+                if (reading == null) {
+                    return;
+                }
+                boolean ourTurn = TurnIndicator.isBottomPlayersTurn(mat, reading.geometry);
+                shouldAdvise = autoTurns.observeUnchangedFrame(ourTurn);
+                if (!shouldAdvise) {
+                    return;
+                }
+                Log.i(TAG, "auto check: our turn on unchanged board "
+                        + reading.toFen().split(" ")[0]);
+            }
+            Advisor.publishReading(reading);
+            if (overlay != null) {
+                if (Advisor.getSettings().isShowRecognition()) {
+                    overlay.showMarks(reading, frameW, frameH);
+                } else {
+                    overlay.clearMarks();
+                }
+            }
+            advise(reading.toFen());
         } finally {
             mat.release();
             bmp.recycle();
         }
-        List<String> problems = validate(reading);
-        if (!problems.isEmpty()) {
-            Log.d(TAG, "auto check: no valid board (" + problems.get(0) + ")");
-            return;
-        }
-        String fen = reading.toFen();
-        String previous = autoBoards.lastFen();
-        boolean changed = autoBoards.observe(fen);
-        if (!changed) {
-            if (previous == null) {
-                Log.i(TAG, "auto check: board detected, baseline=" + fen.split(" ")[0]);
-            }
-            return;
-        }
-        if (!ourTurn) {
-            Log.i(TAG, "auto check: board changed but not our turn (opponent turn or replay)");
-            return;
-        }
-        Log.i(TAG, "auto check: board changed "
-                + previous.split(" ")[0] + " -> " + fen.split(" ")[0]);
-        Advisor.publishReading(reading);
-        if (overlay != null) {
-            if (Advisor.getSettings().isShowRecognition()) {
-                overlay.showMarks(reading, frameW, frameH);
-            } else {
-                overlay.clearMarks();
-            }
-        }
-        advise(fen);
     }
 
     /** Decode one already-converted frame into a player-oriented board reading. */
@@ -724,7 +756,9 @@ public class CaptureService extends Service {
     public void onDestroy() {
         running = false;
         autoEnabled = false;
-        autoBoards.reset();
+        autoTurns.reset();
+        autoFrameChanges.reset();
+        autoLastReading = null;
         if (handler != null) {
             handler.removeCallbacks(autoCheckTick);
         }
