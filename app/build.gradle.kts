@@ -6,8 +6,8 @@ plugins {
  * Version, in one place because the APK file name is built from it: a downloaded file should
  * say which build it is without anyone having to sha256 it.
  */
-val appVersionCode = 52
-val appVersionName = "1.0.51"
+val appVersionCode = 53
+val appVersionName = "1.0.52"
 
 /**
  * Release signing comes from the environment (GitHub Actions secrets, or a local shell).

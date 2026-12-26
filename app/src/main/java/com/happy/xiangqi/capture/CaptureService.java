@@ -63,6 +63,7 @@ public class CaptureService extends Service {
     public static final String ACTION_START = "com.happy.xiangqi.START_CAPTURE";
     public static final String ACTION_STOP = "com.happy.xiangqi.STOP_CAPTURE";
     public static final String ACTION_RESTART_ENGINE = "com.happy.xiangqi.RESTART_ENGINE";
+    public static final String ACTION_CLEAR_MARKS = "com.happy.xiangqi.CLEAR_MARKS";
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_RESULT_DATA = "resultData";
 
@@ -118,6 +119,10 @@ public class CaptureService extends Service {
             stopSelf();
         } else if (ACTION_RESTART_ENGINE.equals(action)) {
             executor.execute(this::restartEngineNow);
+        } else if (ACTION_CLEAR_MARKS.equals(action)) {
+            if (overlay != null) {
+                overlay.clearMarks();
+            }
         }
         return START_NOT_STICKY;
     }
@@ -285,18 +290,15 @@ public class CaptureService extends Service {
     }
 
     // --------------------------------------------------------------- pipeline
-    /**
-     * Called by the floating button. {@code showMarks} is true for a double tap, which draws
-     * the recognised pieces on screen; a single tap leaves the marks hidden.
-     */
-    public void onCaptureRequested(boolean showMarks) {
+    /** Called by the floating button. */
+    public void onCaptureRequested() {
         if (busy) {
             return;
         }
         busy = true;
         executor.execute(() -> {
             try {
-                runPipeline(showMarks);
+                runPipeline();
             } catch (Throwable t) {
                 Log.e(TAG, "pipeline failed", t);
                 if (overlay != null) {
@@ -315,7 +317,7 @@ public class CaptureService extends Service {
      * <p>Run once per tap of the floating button. A frame whose board cannot be validated is
      * dumped for inspection and reported on the caption instead of being sent to the engine.
      */
-    private void runPipeline(boolean showMarks) {
+    private void runPipeline() {
         ImageReader reader = imageReader;
         if (reader == null) {
             if (overlay != null) {
@@ -347,7 +349,7 @@ public class CaptureService extends Service {
         }
         Advisor.publishReading(reading);
         if (overlay != null) {
-            if (showMarks) {
+            if (Advisor.getSettings().isShowRecognition()) {
                 overlay.showMarks(reading, frameW, frameH);
             } else {
                 overlay.clearMarks();
@@ -533,6 +535,19 @@ public class CaptureService extends Service {
         try {
             Intent i = new Intent(context, CaptureService.class);
             i.setAction(ACTION_RESTART_ENGINE);
+            context.startService(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Hide the recognition marks; a no-op while the service is not running. */
+    public static void clearMarks(Context context) {
+        if (!running) {
+            return;
+        }
+        try {
+            Intent i = new Intent(context, CaptureService.class);
+            i.setAction(ACTION_CLEAR_MARKS);
             context.startService(i);
         } catch (Exception ignored) {
         }

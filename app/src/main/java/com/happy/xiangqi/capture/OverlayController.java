@@ -12,7 +12,6 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.RelativeSizeSpan;
@@ -37,8 +36,8 @@ import com.happy.xiangqi.vision.CellReading;
 
 /**
  * Overlay windows: one small always-on-top bubble that both triggers a capture and reports the
- * recommended move. Tapping it runs the pipeline; double tapping shows the recognition marks;
- * dragging it moves it out of the way; long pressing it opens the app's main screen.
+ * recommended move. Tapping it runs the pipeline; dragging it moves it out of the way; long
+ * pressing it opens the app's main screen.
  *
  * <p>The advice is text only. It used to cover the screen with the capture and draw the move
  * onto the board, but the move is one line of Chinese notation — putting the game behind a
@@ -49,13 +48,11 @@ public class OverlayController {
 
     /** How long a recommendation (or an error) stays in the caption before reverting. */
     private static final long ADVICE_RESET_MS = 10_000L;
-    /** Window in which a second tap counts as a double tap. */
-    private static final long DOUBLE_TAP_MS = 320L;
     /** Hold without dragging this long to bring the app's main screen to the front. */
     private static final long LONG_PRESS_MS = 500L;
 
     private final Context context;
-    private final CaptureCallback onCaptureTapped;
+    private final Runnable onCaptureTapped;
     private final WindowManager wm;
     private final Settings settings;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -80,18 +77,10 @@ public class OverlayController {
     private int startY;
     private boolean moved;
     private boolean longPressed;
-    private long lastTapAt;
-    /** Single tap waiting to see whether a second tap makes it a double tap. */
-    private Runnable pendingTap;
     /** Fires when the bubble has been held still long enough to open the main screen. */
     private Runnable longPress;
 
-    /** Capture request from the bubble; {@code showMarks} is true for a double tap. */
-    public interface CaptureCallback {
-        void onCaptureRequested(boolean showMarks);
-    }
-
-    public OverlayController(Context context, CaptureCallback onCaptureTapped) {
+    public OverlayController(Context context, Runnable onCaptureTapped) {
         this.context = context;
         this.onCaptureTapped = onCaptureTapped;
         this.wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
@@ -159,11 +148,6 @@ public class OverlayController {
                     longPress = () -> {
                         longPress = null;
                         longPressed = true;
-                        if (pendingTap != null) {
-                            handler.removeCallbacks(pendingTap);
-                            pendingTap = null;
-                        }
-                        lastTapAt = 0L;
                         openMainActivity();
                     };
                     handler.postDelayed(longPress, LONG_PRESS_MS);
@@ -186,23 +170,7 @@ public class OverlayController {
                 case MotionEvent.ACTION_UP:
                     cancelLongPress();
                     if (!moved && !longPressed) {
-                        long now = SystemClock.uptimeMillis();
-                        if (pendingTap != null && now - lastTapAt <= DOUBLE_TAP_MS) {
-                            handler.removeCallbacks(pendingTap);
-                            pendingTap = null;
-                            lastTapAt = 0L;
-                            // Double tap: capture and show the recognition marks.
-                            onCaptureTapped.onCaptureRequested(true);
-                        } else {
-                            lastTapAt = now;
-                            pendingTap = () -> {
-                                pendingTap = null;
-                                // Single tap: hide any marks, then capture normally.
-                                clearMarks();
-                                onCaptureTapped.onCaptureRequested(false);
-                            };
-                            handler.postDelayed(pendingTap, DOUBLE_TAP_MS);
-                        }
+                        onCaptureTapped.run();
                     } else if (moved) {
                         // Remember the spot so the button comes back where the user left it.
                         settings.setFloatingPosition(lp.x, lp.y);
@@ -305,9 +273,10 @@ public class OverlayController {
     /**
      * Show the recognised pieces from a capture: a ring around every piece and a small glyph
      * badge just outside it, green when the piece type is settled and red when the winning
-     * template is barely ahead of a rival. Double tap on the floating bubble shows the marks;
-     * a single tap hides them. They sit outside the central disc the recogniser scores, so
-     * even if a later frame contains them they cannot change the reading.
+     * template is barely ahead of a rival. Enabled by the settings checkbox; the marks stay
+     * until the next capture or until the option is turned off. They sit outside the central
+     * disc the recogniser scores, so even if a later frame contains them they cannot change
+     * the reading.
      */
     public void showMarks(BoardReading reading, int frameWidth, int frameHeight) {
         if (reading == null || frameWidth <= 0 || frameHeight <= 0) {
@@ -323,7 +292,7 @@ public class OverlayController {
         });
     }
 
-    /** Hide the recognition marks (single tap). */
+    /** Hide the recognition marks (option turned off). */
     public void clearMarks() {
         handler.post(() -> {
             if (marks != null) {
@@ -388,7 +357,6 @@ public class OverlayController {
 
     public void destroy() {
         handler.removeCallbacksAndMessages(null);
-        pendingTap = null;
         longPress = null;
         if (button != null) {
             try {
