@@ -101,23 +101,6 @@ public class Settings {
     }
 
     /**
-     * Whether the screen is checked periodically and a capture is triggered only when a valid
-     * board is detected and its position differs from the last one seen. Default off.
-     */
-    public boolean isAutoCapture() {
-        // Renamed from the short-lived "timed_capture" option when it gained change detection,
-        // so an install that already enabled it keeps it on.
-        if (sp.contains("auto_capture")) {
-            return sp.getBoolean("auto_capture", false);
-        }
-        return sp.getBoolean("timed_capture", false);
-    }
-
-    public void setAutoCapture(boolean v) {
-        sp.edit().putBoolean("auto_capture", v).apply();
-    }
-
-    /**
      * Epoch millis of the last successful "is there a new release?" check; 0 means never. The
      * startup check runs at most once a day, and only a successful check moves this forward.
      */
