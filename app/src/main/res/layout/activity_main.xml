@@ -63,17 +63,6 @@
             app:cornerRadius="12dp"
             app:strokeColor="#3A3A3A" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/buttonPickShot"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="12dp"
-            android:backgroundTint="#1E1E1E"
-            android:text="选图分析"
-            android:textColor="#F5F5F5"
-            app:cornerRadius="12dp"
-            app:strokeColor="#3A3A3A" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/buttonExit"
@@ -150,13 +139,6 @@
                 android:textColor="#D4D4D4"
                 android:textSize="13sp" />
 
-            <CheckBox
-                android:id="@+id/checkShakeTrigger"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="摇动手机触发识别"
-                android:textColor="#D4D4D4"
-                android:textSize="13sp" />
 
             <TextView
                 android:layout_width="match_parent"

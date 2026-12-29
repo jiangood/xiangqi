@@ -54,7 +54,6 @@ public class MainActivity extends AppCompatActivity {
     private ActivityMainBinding b;
     private ActivityResultLauncher<Intent> projectionLauncher;
     private ActivityResultLauncher<String> notificationLauncher;
-    private ActivityResultLauncher<String> pickShotLauncher;
     /** Guards auto-start so returning from the consent dialog does not prompt again. */
     private boolean autoStartRequested;
     private boolean autoStartPermissionSent;
@@ -95,15 +94,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                 });
 
-        pickShotLauncher = registerForActivityResult(
-                new ActivityResultContracts.GetContent(),
-                uri -> {
-                    if (uri != null) {
-                        startActivity(ShotActivity.intentFor(this, uri));
-                    }
-                });
 
-        b.buttonPickShot.setOnClickListener(v -> pickShotLauncher.launch("image/*"));
         b.buttonExit.setOnClickListener(v -> exitApp());
         setupSettings();
         setupUpdate();
@@ -245,10 +236,8 @@ public class MainActivity extends AppCompatActivity {
                         + "2. 点「打开 JJ 象棋」，或切回任意象棋游戏\n"
                         + "3. 点悬浮提示框，识别棋盘并显示推荐走法\n"
                         + "   长按悬浮提示框打开本应用主界面，点「退出应用」可完全退出\n"
-                        + "   设置里可勾选「摇动手机触发识别」，默认关闭\n"
                         + "   检测到对方回合、回放（有上一步/下一步）或无倒计时圆圈时不识别\n"
-                        + "   设置里打开「点击时显示识别结果」后，每次识别会在棋盘上标注棋子（默认关闭）\n\n"
-                        + "也可以点「选图分析」，从相册选一张棋盘截图复盘。")
+                        + "   设置里打开「点击时显示识别结果」后，每次识别会在棋盘上标注棋子（默认关闭）")
                 .setPositiveButton("知道了", null)
                 .show();
     }
@@ -329,12 +318,6 @@ public class MainActivity extends AppCompatActivity {
         b.checkAutoStart.setChecked(settings.isAutoStart());
         b.checkAutoStart.setOnCheckedChangeListener(
                 (button, checked) -> settings.setAutoStart(checked));
-
-        b.checkShakeTrigger.setChecked(settings.isShakeTrigger());
-        b.checkShakeTrigger.setOnCheckedChangeListener((button, checked) -> {
-            settings.setShakeTrigger(checked);
-            CaptureService.refreshModes(this);
-        });
 
     }
 

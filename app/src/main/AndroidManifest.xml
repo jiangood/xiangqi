@@ -51,13 +51,6 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.XiangqiAdvisor" />
 
-        <!-- Analyses a screenshot picked from the gallery on the main screen. Deliberately not
-             exported and with no share-sheet filters: the app is entered from its own UI. -->
-        <activity
-            android:name=".ui.ShotActivity"
-            android:exported="false"
-            android:screenOrientation="portrait"
-            android:theme="@style/Theme.XiangqiAdvisor" />
 
         <service
             android:name=".capture.CaptureService"
